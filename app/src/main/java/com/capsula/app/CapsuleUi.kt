@@ -7,9 +7,11 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -22,6 +24,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +32,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -70,6 +75,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,15 +90,19 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private sealed interface CapEvent {
@@ -128,7 +138,67 @@ fun CapsuleRoot(svc: CapsuleService) {
         if (event == CapEvent.Charging) event = null
     }
 
+    // Guarda o último conteúdo para que ele continue visível enquanto some (fade-out).
+    var lastNotif by remember { mutableStateOf<NotifEvent?>(null) }
+    var lastMedia by remember { mutableStateOf<MediaInfo?>(null) }
+    var notifH by remember { mutableIntStateOf(0) }
+    var panelH by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+
+    val e = event
+    val m = media
+    if (e is CapEvent.Notif) lastNotif = e.n
+    if (m != null) lastMedia = m
+
+    val kind = when {
+        expanded -> Kind.PANEL
+        e is CapEvent.Notif -> Kind.NOTIF
+        e is CapEvent.Charging -> Kind.CHARGE
+        m != null && m.playing && cfg.showMedia -> Kind.MEDIA
+        else -> Kind.IDLE
+    }
+
+    // Tamanho-alvo da cápsula em cada estado.
+    val cw = cfg.width
+    val ch = cfg.height
+    val ew = cfg.expandedWidth
+    val targetW = when (kind) {
+        Kind.IDLE -> cw
+        Kind.MEDIA -> cw + ch * 2 + 24
+        Kind.CHARGE -> cw + ch * 2 + 40
+        Kind.NOTIF, Kind.PANEL -> ew
+    }.dp
+    val targetH = when (kind) {
+        Kind.NOTIF -> if (notifH > 0) notifH else ch + 72
+        Kind.PANEL -> if (panelH > 0) panelH else 320
+        else -> ch
+    }.dp
+    val targetR = when (kind) {
+        Kind.NOTIF -> 28
+        Kind.PANEL -> 32
+        else -> ch / 2
+    }.dp
+
+    val w = remember { Animatable(targetW, Dp.VectorConverter) }
+    val h = remember { Animatable(targetH, Dp.VectorConverter) }
+    val r = remember { Animatable(targetR, Dp.VectorConverter) }
+
+    LaunchedEffect(targetW, targetH, targetR) {
+        // A janela cresce UMA vez antes da animação e encolhe UMA vez depois,
+        // em vez de ser redimensionada a cada quadro.
+        svc.resize(maxOf(w.value, targetW).value, maxOf(h.value, targetH).value)
+        coroutineScope {
+            launch { w.animateTo(targetW, SizeSpring) }
+            launch { h.animateTo(targetH, SizeSpring) }
+            launch { r.animateTo(targetR, SizeSpring) }
+        }
+        svc.resize(targetW.value, targetH.value)
+    }
+
     val scheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else darkColorScheme()
+    val closeSource = remember { MutableInteractionSource() }
+    val panelSource = remember { MutableInteractionSource() }
+
     MaterialTheme(colorScheme = scheme) {
         val bg = when (cfg.bgStyle) {
             "YOU" -> scheme.primaryContainer
@@ -137,13 +207,16 @@ fun CapsuleRoot(svc: CapsuleService) {
         }
         val fg = if (cfg.bgStyle == "YOU") scheme.onPrimaryContainer else Color.White
 
-        val gestures = if (expanded) Modifier else Modifier.pointerInput(cfg, event) {
+        val gestures = if (expanded) {
+            // toques em áreas vazias do painel não fecham nem atravessam
+            Modifier.clickable(panelSource, null) {}
+        } else Modifier.pointerInput(cfg, event) {
             detectTapGestures(
                 onTap = {
-                    val e = event
-                    if (e is CapEvent.Notif) {
+                    val ev = event
+                    if (ev is CapEvent.Notif) {
                         event = null
-                        svc.openNotif(e.n)
+                        svc.openNotif(ev.n)
                     } else {
                         svc.run(Action.of(cfg.tapAction), cfg.tapApp)
                     }
@@ -156,28 +229,57 @@ fun CapsuleRoot(svc: CapsuleService) {
             )
         }
 
-        val e = event
-        val m = media
-        val round = expanded || e is CapEvent.Notif
-        CompositionLocalProvider(LocalContentColor provides fg) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(if (round) 28.dp else (cfg.height / 2).dp))
-                    .background(bg)
-                    .then(gestures)
-                    .animateContentSize(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow))
-            ) {
-                when {
-                    expanded -> ExpandedPanel(svc, cfg, m)
-                    e is CapEvent.Notif -> NotifPill(cfg, e.n)
-                    e is CapEvent.Charging -> ChargePill(cfg)
-                    m != null && m.playing && cfg.showMedia -> MediaPill(cfg, m)
-                    else -> Spacer(Modifier.size(cfg.width.dp, cfg.height.dp))
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            if (expanded) {
+                Box(Modifier.fillMaxSize().clickable(closeSource, null) { Bus.expanded.value = false })
+            }
+            CompositionLocalProvider(LocalContentColor provides fg) {
+                Box(
+                    Modifier
+                        .size(w.value, h.value)
+                        .clip(RoundedCornerShape(r.value))
+                        .background(bg)
+                        .then(gestures)
+                ) {
+                    AnimatedContent(
+                        targetState = kind,
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.TopCenter,
+                        transitionSpec = {
+                            (fadeIn(tween(220, delayMillis = 70)) togetherWith fadeOut(tween(90)))
+                                .using(SizeTransform(clip = false) { _, _ -> snap() })
+                        },
+                        label = "capsule",
+                    ) { k ->
+                        // O conteúdo é medido no tamanho natural (sem ser espremido)
+                        // e centralizado; a cápsula só o recorta enquanto cresce.
+                        Box(
+                            Modifier
+                                .wrapContentSize(Alignment.TopCenter, unbounded = true)
+                                .onSizeChanged {
+                                    val dp = with(density) { it.height.toDp().value.roundToInt() }
+                                    if (k == Kind.PANEL) panelH = dp
+                                    if (k == Kind.NOTIF) notifH = dp
+                                }
+                        ) {
+                            when (k) {
+                                Kind.PANEL -> ExpandedPanel(svc, cfg, media)
+                                Kind.NOTIF -> lastNotif?.let { NotifPill(cfg, it) }
+                                Kind.CHARGE -> ChargePill(cfg)
+                                Kind.MEDIA -> lastMedia?.let { MediaPill(cfg, it) }
+                                Kind.IDLE -> Spacer(Modifier.size(cw.dp, ch.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+private enum class Kind { IDLE, MEDIA, CHARGE, NOTIF, PANEL }
+
+private val SizeSpring = spring<Dp>(dampingRatio = 0.8f, stiffness = 420f)
 
 // ---------- estados compactos ----------
 
@@ -291,7 +393,11 @@ private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
         Spacer(Modifier.height(12.dp))
         AnimatedContent(
             targetState = page,
-            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+            transitionSpec = {
+                (fadeIn(tween(180, delayMillis = 60)) togetherWith fadeOut(tween(90)))
+                    .using(SizeTransform(clip = false) { _, _ -> snap() })
+            },
+            contentAlignment = Alignment.TopCenter,
             label = "page",
         ) { p ->
             when (p) {

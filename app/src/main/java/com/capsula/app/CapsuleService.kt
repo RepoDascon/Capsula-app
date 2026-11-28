@@ -120,6 +120,8 @@ class CapsuleService : AccessibilityService() {
         frame.setViewTreeSavedStateRegistryOwner(owner)
         frame.addView(ComposeView(this).apply { setContent { CapsuleRoot(this@CapsuleService) } })
         root = frame
+        val c = Prefs.config.value
+        resize(c.width.toFloat(), c.height.toFloat())
 
         scope.launch { Prefs.config.collect { applyConfig(it) } }
     }
@@ -157,6 +159,20 @@ class CapsuleService : AccessibilityService() {
         added = false
         owner.stop()
         super.onDestroy()
+    }
+
+    /**
+     * Define o tamanho da janela (em dp). Inclui uma folga nas laterais e embaixo
+     * para o leve "quique" da animação não ser cortado.
+     */
+    fun resize(wDp: Float, hDp: Float) {
+        val d = resources.displayMetrics.density
+        val w = ((wDp + 24f) * d).roundToInt()
+        val h = ((hDp + 16f) * d).roundToInt()
+        if (w == params.width && h == params.height) return
+        params.width = w
+        params.height = h
+        if (added) try { wm.updateViewLayout(root, params) } catch (_: Exception) {}
     }
 
     private fun collapse() { Bus.expanded.value = false }
