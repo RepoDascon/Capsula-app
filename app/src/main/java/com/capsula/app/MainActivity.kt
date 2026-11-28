@@ -1,0 +1,437 @@
+package com.capsula.app
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.view.View
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.ViewWeek
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+class MainActivity : ComponentActivity() {
+    private val tick = mutableIntStateOf(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Prefs.init(this)
+        enableEdgeToEdge()
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val scheme = when {
+                Build.VERSION.SDK_INT >= 31 && dark -> dynamicDarkColorScheme(this)
+                Build.VERSION.SDK_INT >= 31 -> dynamicLightColorScheme(this)
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            MaterialTheme(colorScheme = scheme) { SettingsScreen(tick.intValue) }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tick.intValue++
+    }
+}
+
+private fun isAccessibilityOn(ctx: Context): Boolean {
+    if (CapsuleService.instance != null) return true
+    val s = Settings.Secure.getString(ctx.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+    val me = ComponentName(ctx, CapsuleService::class.java)
+    return s.split(':').any { ComponentName.unflattenFromString(it) == me }
+}
+
+private fun open(ctx: Context, intent: Intent) {
+    try {
+        ctx.startActivity(intent)
+    } catch (e: Exception) {
+        Toast.makeText(ctx, "Não consegui abrir essa tela", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun calibrate(ctx: Context, view: View) {
+    val rect = view.rootWindowInsets?.displayCutout?.boundingRects?.minByOrNull { it.top }
+    if (rect == null || rect.isEmpty) {
+        Toast.makeText(ctx, "Não detectei a câmera. Ajuste pelos controles abaixo.", Toast.LENGTH_LONG).show()
+        return
+    }
+    val dm = ctx.resources.displayMetrics
+    val d = dm.density
+    val h = (rect.height() / d + 10).roundToInt().coerceIn(24, 70)
+    val x = ((rect.exactCenterX() - dm.widthPixels / 2f) / d).roundToInt()
+    val y = (rect.exactCenterY() / d - h / 2f).roundToInt()
+    Prefs.update { it.copy(offsetX = x, offsetY = y, height = h, width = max(it.width, h + 40)) }
+    Toast.makeText(ctx, "Cápsula encaixada na câmera!", Toast.LENGTH_SHORT).show()
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(tick: Int) {
+    val ctx = LocalContext.current
+    val view = LocalView.current
+    val cfg by Prefs.config.collectAsState()
+    var picker by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var addCode by remember { mutableStateOf(false) }
+
+    val accOn = remember(tick) { isAccessibilityOn(ctx) }
+    val notifOn = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
+    val writeOn = remember(tick) { Settings.System.canWrite(ctx) }
+
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        topBar = { LargeTopAppBar(title = { Text("Cápsula") }, scrollBehavior = scroll) },
+    ) { pad ->
+        LazyColumn(
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp,
+                top = pad.calculateTopPadding(),
+                bottom = pad.calculateBottomPadding() + 32.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Section("Permissões") {
+                    PermRow("Acessibilidade", "Desenha a cápsula e executa as ações", accOn) {
+                        open(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                    PermRow("Acesso a notificações", "Música tocando e pop-up de avisos", notifOn) {
+                        open(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }
+                    PermRow("Modificar configurações", "Controle de brilho no painel", writeOn) {
+                        open(ctx, Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                    }
+                    if (!accOn || !notifOn) {
+                        Text(
+                            "Se aparecer \"Configuração restrita\": toque no botão abaixo, depois no menu ⋮ do canto superior e em \"Permitir configurações restritas\". Volte e ative de novo.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        TextButton({
+                            open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                        }) { Text("Abrir informações do app") }
+                    }
+                }
+            }
+
+            item {
+                Section("Posição e tamanho") {
+                    SwitchRow("Mostrar cápsula", cfg.enabled) { v -> Prefs.update { it.copy(enabled = v) } }
+                    Button({ calibrate(ctx, view) }, Modifier.fillMaxWidth()) { Text("Encaixar na câmera automaticamente") }
+                    NumSlider("Horizontal", cfg.offsetX, -300..300) { v -> Prefs.update { it.copy(offsetX = v) } }
+                    NumSlider("Vertical", cfg.offsetY, -40..300) { v -> Prefs.update { it.copy(offsetY = v) } }
+                    NumSlider("Largura", cfg.width, 30..300) { v -> Prefs.update { it.copy(width = v) } }
+                    NumSlider("Altura", cfg.height, 20..90) { v -> Prefs.update { it.copy(height = v) } }
+                    NumSlider("Largura do painel aberto", cfg.expandedWidth, 260..440) { v -> Prefs.update { it.copy(expandedWidth = v) } }
+                    Text("Cor", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("BLACK" to "Preto", "YOU" to "Material You", "GRAY" to "Grafite").forEach { (k, l) ->
+                            FilterChip(
+                                selected = cfg.bgStyle == k,
+                                onClick = { Prefs.update { it.copy(bgStyle = k) } },
+                                label = { Text(l) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
+                Section("Gestos na cápsula") {
+                    GestureRow("Toque", cfg.tapAction, cfg.tapApp,
+                        onAction = { a -> Prefs.update { it.copy(tapAction = a) } },
+                        onPickApp = { picker = { p -> Prefs.update { it.copy(tapApp = p) } } })
+                    GestureRow("Toque duplo", cfg.doubleAction, cfg.doubleApp,
+                        onAction = { a -> Prefs.update { it.copy(doubleAction = a) } },
+                        onPickApp = { picker = { p -> Prefs.update { it.copy(doubleApp = p) } } })
+                    GestureRow("Toque longo", cfg.longAction, cfg.longApp,
+                        onAction = { a -> Prefs.update { it.copy(longAction = a) } },
+                        onPickApp = { picker = { p -> Prefs.update { it.copy(longApp = p) } } })
+                }
+            }
+
+            item {
+                Section("O que mostrar") {
+                    SwitchRow("Música tocando", cfg.showMedia) { v -> Prefs.update { it.copy(showMedia = v) } }
+                    SwitchRow("Pop-up de notificações", cfg.showNotifications) { v -> Prefs.update { it.copy(showNotifications = v) } }
+                    SwitchRow("Aviso de carregamento", cfg.showCharging) { v -> Prefs.update { it.copy(showCharging = v) } }
+                    SwitchRow("Ocultar com o celular deitado", cfg.hideLandscape) { v -> Prefs.update { it.copy(hideLandscape = v) } }
+                    SwitchRow("Vibrar no toque longo", cfg.haptics) { v -> Prefs.update { it.copy(haptics = v) } }
+                    NumSlider("Duração do pop-up (segundos)", cfg.popupSeconds, 2..10) { v -> Prefs.update { it.copy(popupSeconds = v) } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({
+                            Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, "Cápsula", "Este é um aviso de teste", null, null)
+                        }) { Text("Testar aviso") }
+                        OutlinedButton({ Bus.chargeEvent.value = System.currentTimeMillis() }) { Text("Testar carga") }
+                    }
+                }
+            }
+
+            item {
+                Section("Atalhos de apps") {
+                    if (cfg.shortcuts.isEmpty()) Text("Nenhum atalho ainda.", style = MaterialTheme.typography.bodySmall)
+                    cfg.shortcuts.forEach { pkg ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val info = remember(pkg) { AppInfo.load(ctx, pkg) }
+                            val icon = info.first
+                            if (icon != null) Image(icon, null, Modifier.size(36.dp)) else Spacer(Modifier.size(36.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(info.second, Modifier.weight(1f))
+                            IconButton({ Prefs.update { it.copy(shortcuts = it.shortcuts - pkg) } }) {
+                                Icon(Icons.Filled.Delete, "Remover")
+                            }
+                        }
+                    }
+                    OutlinedButton({
+                        picker = { p -> Prefs.update { if (p in it.shortcuts) it else it.copy(shortcuts = it.shortcuts + p) } }
+                    }) {
+                        Icon(Icons.Filled.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Adicionar app")
+                    }
+                }
+            }
+
+            item {
+                Section("Códigos (QR e de barras)") {
+                    if (cfg.codes.isEmpty()) Text(
+                        "Salve aqui seu Pix, Wi-Fi, carteirinha, cartão fidelidade…",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    cfg.codes.forEachIndexed { i, c ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (c.format == "BAR") Icons.Filled.ViewWeek else Icons.Filled.QrCode2, null)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.name, fontWeight = FontWeight.SemiBold)
+                                Text(c.content, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton({ Prefs.update { it.copy(codes = it.codes.filterIndexed { j, _ -> j != i }) } }) {
+                                Icon(Icons.Filled.Delete, "Remover")
+                            }
+                        }
+                    }
+                    OutlinedButton({ addCode = true }) {
+                        Icon(Icons.Filled.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Adicionar código")
+                    }
+                }
+            }
+        }
+    }
+
+    picker?.let { cb ->
+        AppPickerDialog(onDismiss = { picker = null }, onPick = { cb(it); picker = null })
+    }
+    if (addCode) {
+        AddCodeDialog(onDismiss = { addCode = false }, onAdd = { c ->
+            Prefs.update { it.copy(codes = it.codes + c) }
+            addCode = false
+        })
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun PermRow(title: String, sub: String, ok: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Text(title)
+            Text(sub, style = MaterialTheme.typography.bodySmall)
+        }
+        if (ok) Icon(Icons.Filled.CheckCircle, "Ativo", tint = MaterialTheme.colorScheme.primary)
+        else FilledTonalButton(onClick) { Text("Ativar") }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = value, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun NumSlider(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+    Column {
+        Row {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text("$value", style = MaterialTheme.typography.bodyMedium)
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+        )
+    }
+}
+
+@Composable
+private fun GestureRow(label: String, action: String, app: String, onAction: (String) -> Unit, onPickApp: () -> Unit) {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    val current = Action.of(action)
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f))
+            Box {
+                OutlinedButton({ open = true }) { Text(current.label) }
+                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                    Action.entries.forEach { a ->
+                        DropdownMenuItem(text = { Text(a.label) }, onClick = {
+                            onAction(a.name)
+                            open = false
+                            if (a == Action.OPEN_APP) onPickApp()
+                        })
+                    }
+                }
+            }
+        }
+        if (current == Action.OPEN_APP) {
+            val name = remember(app) { if (app.isBlank()) "" else AppInfo.load(ctx, app).second }
+            TextButton(onPickApp) { Text(if (name.isBlank()) "Escolher app" else "App: $name (trocar)") }
+        }
+    }
+}
+
+@Composable
+private fun AppPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val apps = remember {
+        val pm = ctx.packageManager
+        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            .map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
+            .distinctBy { it.second }
+            .sortedBy { it.first.lowercase() }
+    }
+    var q by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onDismiss) { Text("Fechar") } },
+        title = { Text("Escolher app") },
+        text = {
+            Column {
+                OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), placeholder = { Text("Buscar") }, singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.height(380.dp)) {
+                    items(apps.filter { it.first.contains(q, ignoreCase = true) }, key = { it.second }) { (label, pkg) ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { onPick(pkg) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val icon = remember(pkg) { AppInfo.load(ctx, pkg).first }
+                            if (icon != null) Image(icon, null, Modifier.size(36.dp)) else Spacer(Modifier.size(36.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(label)
+                        }
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun AddCodeDialog(onDismiss: () -> Unit, onAdd: (Code) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var format by remember { mutableStateOf("QR") }
+    val ok = name.isNotBlank() && content.isNotBlank()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Novo código") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Nome (ex.: Pix, Wi-Fi)") }, singleLine = true)
+                OutlinedTextField(content, { content = it }, Modifier.fillMaxWidth(), label = { Text("Conteúdo (texto, link, chave…)") })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = format == "QR", onClick = { format = "QR" }, label = { Text("QR Code") })
+                    FilterChip(selected = format == "BAR", onClick = { format = "BAR" }, label = { Text("Código de barras") })
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ onAdd(Code(name.trim(), content.trim(), format)) }, enabled = ok) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } },
+    )
+}

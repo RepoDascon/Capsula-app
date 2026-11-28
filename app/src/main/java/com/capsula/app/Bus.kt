@@ -1,0 +1,135 @@
+package com.capsula.app
+
+import android.app.ActivityOptions
+import android.app.PendingIntent
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.MultiFormatWriter
+import kotlinx.coroutines.flow.MutableStateFlow
+
+enum class Action(val label: String) {
+    NONE("Nada"),
+    EXPAND("Expandir painel"),
+    MEDIA_PLAY_PAUSE("Play / Pause"),
+    MEDIA_NEXT("Próxima faixa"),
+    MEDIA_PREV("Faixa anterior"),
+    FLASHLIGHT("Lanterna"),
+    SCREENSHOT("Captura de tela"),
+    NOTIFICATIONS("Abrir notificações"),
+    QUICK_SETTINGS("Configurações rápidas"),
+    LOCK("Bloquear tela"),
+    HOME("Tela inicial"),
+    BACK("Voltar"),
+    RECENTS("Apps recentes"),
+    CODES("Mostrar códigos"),
+    OPEN_APP("Abrir um app");
+
+    companion object {
+        fun of(name: String) = entries.firstOrNull { it.name == name } ?: NONE
+    }
+}
+
+data class NotifEvent(
+    val time: Long,
+    val pkg: String,
+    val title: String,
+    val text: String,
+    val icon: Bitmap?,
+    val intent: PendingIntent?,
+)
+
+data class BatteryInfo(val level: Int, val charging: Boolean)
+
+/** Estado compartilhado entre o serviço, a cápsula e a tela de configurações. */
+object Bus {
+    val notif = MutableStateFlow<NotifEvent?>(null)
+    val battery = MutableStateFlow(BatteryInfo(0, false))
+    val chargeEvent = MutableStateFlow(0L)
+    val expanded = MutableStateFlow(false)
+    val page = MutableStateFlow(0)
+}
+
+fun sendPendingIntent(ctx: Context, pi: PendingIntent): Boolean = try {
+    val opts = ActivityOptions.makeBasic()
+    if (Build.VERSION.SDK_INT >= 34) {
+        @Suppress("DEPRECATION")
+        opts.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+    }
+    pi.send(ctx, 0, null, null, null, null, opts.toBundle())
+    true
+} catch (e: Exception) {
+    false
+}
+
+object Torch {
+    val on = MutableStateFlow(false)
+    private var camId: String? = null
+    private var ready = false
+
+    fun init(ctx: Context) {
+        if (ready) return
+        try {
+            val cm = ctx.getSystemService(CameraManager::class.java)
+            camId = cm.cameraIdList.firstOrNull { id ->
+                val ch = cm.getCameraCharacteristics(id)
+                ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                    ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            }
+            cm.registerTorchCallback(object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (cameraId == camId) on.value = enabled
+                }
+            }, Handler(Looper.getMainLooper()))
+            ready = true
+        } catch (_: Exception) {
+        }
+    }
+
+    fun toggle(ctx: Context) {
+        init(ctx)
+        val id = camId ?: return
+        try {
+            ctx.getSystemService(CameraManager::class.java).setTorchMode(id, !on.value)
+        } catch (_: Exception) {
+        }
+    }
+}
+
+object Codes {
+    fun render(content: String, format: String, size: Int): Bitmap? = try {
+        val bar = format == "BAR"
+        val fmt = if (bar) BarcodeFormat.CODE_128 else BarcodeFormat.QR_CODE
+        val m = MultiFormatWriter().encode(
+            content, fmt, size, if (bar) size / 3 else size,
+            mapOf(EncodeHintType.MARGIN to 1, EncodeHintType.CHARACTER_SET to "UTF-8"),
+        )
+        val w = m.width
+        val h = m.height
+        val px = IntArray(w * h)
+        for (y in 0 until h) for (x in 0 until w) px[y * w + x] = if (m.get(x, y)) Color.BLACK else Color.WHITE
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { setPixels(px, 0, w, 0, 0, w, h) }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+object AppInfo {
+    fun load(ctx: Context, pkg: String): Pair<ImageBitmap?, String> = try {
+        val pm = ctx.packageManager
+        val ai = pm.getApplicationInfo(pkg, 0)
+        pm.getApplicationIcon(ai).toBitmap(128, 128).asImageBitmap() to pm.getApplicationLabel(ai).toString()
+    } catch (e: Exception) {
+        null to pkg
+    }
+}

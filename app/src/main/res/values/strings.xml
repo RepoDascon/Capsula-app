@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cápsula</string>
+    <string name="acc_desc">Mostra a cápsula em volta da câmera frontal e executa as ações que você configurar (lanterna, captura de tela, bloquear, voltar, etc.). Nenhum conteúdo da tela é lido.</string>
+</resources>

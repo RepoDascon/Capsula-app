@@ -1,0 +1,27 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- cápsula -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M38,42h32a12,12 0,0 1,0 24h-32a12,12 0,0 1,0 -24z" />
+    <path
+        android:strokeColor="#FFD0BCFF"
+        android:strokeWidth="2.5"
+        android:fillColor="#00000000"
+        android:pathData="M38,42h32a12,12 0,0 1,0 24h-32a12,12 0,0 1,0 -24z" />
+    <!-- câmera -->
+    <path
+        android:fillColor="#FF2B2B33"
+        android:pathData="M54,54m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <!-- capa do álbum -->
+    <path
+        android:fillColor="#FFD0BCFF"
+        android:pathData="M37,54m-6,0a6,6 0,1 1,12 0a6,6 0,1 1,-12 0" />
+    <!-- barras -->
+    <path android:fillColor="#FFD0BCFF" android:pathData="M66,50h2.5v8h-2.5z" />
+    <path android:fillColor="#FFD0BCFF" android:pathData="M70.5,47h2.5v14h-2.5z" />
+    <path android:fillColor="#FFD0BCFF" android:pathData="M75,51h2.5v6h-2.5z" />
+</vector>
