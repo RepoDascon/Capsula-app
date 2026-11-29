@@ -112,6 +112,7 @@ class CapsuleService : AccessibilityService() {
         wm = getSystemService(WindowManager::class.java)
         Torch.init(this)
         MediaHub.attach(this)
+        BtHub.start(this)
         ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         owner.start()
@@ -154,6 +155,7 @@ class CapsuleService : AccessibilityService() {
     override fun onDestroy() {
         instance = null
         scope.cancel()
+        BtHub.stop(this)
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         if (added) try { wm.removeView(root) } catch (_: Exception) {}
         added = false

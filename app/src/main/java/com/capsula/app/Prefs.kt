@@ -28,6 +28,8 @@ data class Config(
     val showMedia: Boolean = true,
     val showNotifications: Boolean = true,
     val showCharging: Boolean = true,
+    val showDevices: Boolean = true,
+    val lowBatteryAlert: Boolean = true,
     val hideLandscape: Boolean = true,
     val haptics: Boolean = true,
     val popupSeconds: Int = 4,
@@ -73,6 +75,8 @@ object Prefs {
         put("showMedia", c.showMedia)
         put("showNotifications", c.showNotifications)
         put("showCharging", c.showCharging)
+        put("showDevices", c.showDevices)
+        put("lowBatteryAlert", c.lowBatteryAlert)
         put("hideLandscape", c.hideLandscape)
         put("haptics", c.haptics)
         put("popupSeconds", c.popupSeconds)
@@ -106,6 +110,8 @@ object Prefs {
             showMedia = o.optBoolean("showMedia", d.showMedia),
             showNotifications = o.optBoolean("showNotifications", d.showNotifications),
             showCharging = o.optBoolean("showCharging", d.showCharging),
+            showDevices = o.optBoolean("showDevices", d.showDevices),
+            lowBatteryAlert = o.optBoolean("lowBatteryAlert", d.lowBatteryAlert),
             hideLandscape = o.optBoolean("hideLandscape", d.hideLandscape),
             haptics = o.optBoolean("haptics", d.haptics),
             popupSeconds = o.optInt("popupSeconds", d.popupSeconds),

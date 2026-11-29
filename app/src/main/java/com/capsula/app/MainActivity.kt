@@ -1,5 +1,6 @@
 package com.capsula.app
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,7 +11,9 @@ import android.provider.Settings
 import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -19,6 +22,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -133,7 +138,7 @@ private fun calibrate(ctx: Context, view: View) {
     Toast.makeText(ctx, "Cápsula encaixada na câmera!", Toast.LENGTH_SHORT).show()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(tick: Int) {
     val ctx = LocalContext.current
@@ -145,6 +150,12 @@ fun SettingsScreen(tick: Int) {
     val accOn = remember(tick) { isAccessibilityOn(ctx) }
     val notifOn = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
     val writeOn = remember(tick) { Settings.System.canWrite(ctx) }
+    var btOn by remember(tick) { mutableStateOf(BtHub.hasPermission(ctx)) }
+    val btLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        btOn = ok
+        if (ok) BtHub.start(ctx)
+        else open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+    }
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -169,6 +180,9 @@ fun SettingsScreen(tick: Int) {
                     }
                     PermRow("Modificar configurações", "Controle de brilho no painel", writeOn) {
                         open(ctx, Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+                    }
+                    PermRow("Dispositivos por perto", "Bateria dos fones Bluetooth", btOn) {
+                        if (Build.VERSION.SDK_INT >= 31) btLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                     }
                     if (!accOn || !notifOn) {
                         Text(
@@ -223,14 +237,19 @@ fun SettingsScreen(tick: Int) {
                     SwitchRow("Música tocando", cfg.showMedia) { v -> Prefs.update { it.copy(showMedia = v) } }
                     SwitchRow("Pop-up de notificações", cfg.showNotifications) { v -> Prefs.update { it.copy(showNotifications = v) } }
                     SwitchRow("Aviso de carregamento", cfg.showCharging) { v -> Prefs.update { it.copy(showCharging = v) } }
+                    SwitchRow("Bateria dos fones ao conectar", cfg.showDevices) { v -> Prefs.update { it.copy(showDevices = v) } }
+                    SwitchRow("Aviso de bateria fraca do fone", cfg.lowBatteryAlert) { v -> Prefs.update { it.copy(lowBatteryAlert = v) } }
                     SwitchRow("Ocultar com o celular deitado", cfg.hideLandscape) { v -> Prefs.update { it.copy(hideLandscape = v) } }
                     SwitchRow("Vibrar no toque longo", cfg.haptics) { v -> Prefs.update { it.copy(haptics = v) } }
                     NumSlider("Duração do pop-up (segundos)", cfg.popupSeconds, 2..10) { v -> Prefs.update { it.copy(popupSeconds = v) } }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton({
                             Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, "Cápsula", "Este é um aviso de teste", null, null)
                         }) { Text("Testar aviso") }
                         OutlinedButton({ Bus.chargeEvent.value = System.currentTimeMillis() }) { Text("Testar carga") }
+                        OutlinedButton({
+                            BtHub.event.value = BtEvent(System.currentTimeMillis(), BtDevice("teste", "Galaxy Buds FE", 72, "HEAD"), false)
+                        }) { Text("Testar fone") }
                     }
                 }
             }

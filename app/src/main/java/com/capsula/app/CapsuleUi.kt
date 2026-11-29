@@ -44,7 +44,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
@@ -59,7 +62,9 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ViewWeek
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -86,6 +91,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -108,6 +114,7 @@ import kotlin.math.roundToInt
 private sealed interface CapEvent {
     data class Notif(val n: NotifEvent) : CapEvent
     data object Charging : CapEvent
+    data class Device(val e: BtEvent) : CapEvent
 }
 
 private val Green = Color(0xFF34C759)
@@ -131,6 +138,15 @@ fun CapsuleRoot(svc: CapsuleService) {
         delay(cfg.popupSeconds * 1000L)
         if (event == e) event = null
     }
+    val btEvt by BtHub.event.collectAsState()
+    LaunchedEffect(btEvt) {
+        val b = btEvt ?: return@LaunchedEffect
+        if (!cfg.showDevices || System.currentTimeMillis() - b.time > 4000) return@LaunchedEffect
+        val ev = CapEvent.Device(b)
+        event = ev
+        delay(cfg.popupSeconds * 1000L)
+        if (event == ev) event = null
+    }
     LaunchedEffect(chargeEvt) {
         if (chargeEvt == 0L || !cfg.showCharging || System.currentTimeMillis() - chargeEvt > 3000) return@LaunchedEffect
         event = CapEvent.Charging
@@ -141,6 +157,8 @@ fun CapsuleRoot(svc: CapsuleService) {
     // Guarda o último conteúdo para que ele continue visível enquanto some (fade-out).
     var lastNotif by remember { mutableStateOf<NotifEvent?>(null) }
     var lastMedia by remember { mutableStateOf<MediaInfo?>(null) }
+    var lastDevice by remember { mutableStateOf<BtEvent?>(null) }
+    var deviceH by remember { mutableIntStateOf(0) }
     var notifH by remember { mutableIntStateOf(0) }
     var panelH by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
@@ -149,11 +167,13 @@ fun CapsuleRoot(svc: CapsuleService) {
     val m = media
     if (e is CapEvent.Notif) lastNotif = e.n
     if (m != null) lastMedia = m
+    if (e is CapEvent.Device) lastDevice = e.e
 
     val kind = when {
         expanded -> Kind.PANEL
         e is CapEvent.Notif -> Kind.NOTIF
         e is CapEvent.Charging -> Kind.CHARGE
+        e is CapEvent.Device -> Kind.DEVICE
         m != null && m.playing && cfg.showMedia -> Kind.MEDIA
         else -> Kind.IDLE
     }
@@ -166,15 +186,16 @@ fun CapsuleRoot(svc: CapsuleService) {
         Kind.IDLE -> cw
         Kind.MEDIA -> cw + ch * 2 + 24
         Kind.CHARGE -> cw + ch * 2 + 40
-        Kind.NOTIF, Kind.PANEL -> ew
+        Kind.NOTIF, Kind.PANEL, Kind.DEVICE -> ew
     }.dp
     val targetH = when (kind) {
         Kind.NOTIF -> if (notifH > 0) notifH else ch + 72
         Kind.PANEL -> if (panelH > 0) panelH else 320
+        Kind.DEVICE -> if (deviceH > 0) deviceH else ch + 72
         else -> ch
     }.dp
     val targetR = when (kind) {
-        Kind.NOTIF -> 28
+        Kind.NOTIF, Kind.DEVICE -> 28
         Kind.PANEL -> 32
         else -> ch / 2
     }.dp
@@ -217,6 +238,10 @@ fun CapsuleRoot(svc: CapsuleService) {
                     if (ev is CapEvent.Notif) {
                         event = null
                         svc.openNotif(ev.n)
+                    } else if (ev is CapEvent.Device) {
+                        event = null
+                        Bus.page.value = 1
+                        Bus.expanded.value = true
                     } else {
                         svc.run(Action.of(cfg.tapAction), cfg.tapApp)
                     }
@@ -260,12 +285,14 @@ fun CapsuleRoot(svc: CapsuleService) {
                                     val dp = with(density) { it.height.toDp().value.roundToInt() }
                                     if (k == Kind.PANEL) panelH = dp
                                     if (k == Kind.NOTIF) notifH = dp
+                                    if (k == Kind.DEVICE) deviceH = dp
                                 }
                         ) {
                             when (k) {
                                 Kind.PANEL -> ExpandedPanel(svc, cfg, media)
                                 Kind.NOTIF -> lastNotif?.let { NotifPill(cfg, it) }
                                 Kind.CHARGE -> ChargePill(cfg)
+                                Kind.DEVICE -> lastDevice?.let { DevicePill(cfg, it) }
                                 Kind.MEDIA -> lastMedia?.let { MediaPill(cfg, it) }
                                 Kind.IDLE -> Spacer(Modifier.size(cw.dp, ch.dp))
                             }
@@ -277,7 +304,7 @@ fun CapsuleRoot(svc: CapsuleService) {
     }
 }
 
-private enum class Kind { IDLE, MEDIA, CHARGE, NOTIF, PANEL }
+private enum class Kind { IDLE, MEDIA, CHARGE, NOTIF, PANEL, DEVICE }
 
 private val SizeSpring = spring<Dp>(dampingRatio = 0.8f, stiffness = 420f)
 
@@ -328,6 +355,81 @@ private fun NotifPill(cfg: Config, n: NotifEvent) {
                     color = LocalContentColor.current.copy(alpha = 0.75f),
                 )
             }
+        }
+    }
+}
+
+private fun levelColor(level: Int) = when {
+    level <= 10 -> Color(0xFFFF453A)
+    level <= 20 -> Color(0xFFFF9F0A)
+    else -> Green
+}
+
+private fun deviceIcon(kind: String): ImageVector = when (kind) {
+    "HEAD" -> Icons.Filled.Headphones
+    "WATCH" -> Icons.Filled.Watch
+    else -> Icons.Filled.Bluetooth
+}
+
+@Composable
+private fun DevicePill(cfg: Config, ev: BtEvent) {
+    val d = ev.device
+    Column(Modifier.width(cfg.expandedWidth.dp).padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+        Spacer(Modifier.height(cfg.height.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(deviceIcon(d.kind), null) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(d.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (ev.low) "Bateria fraca" else "Conectado",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (ev.low) levelColor(d.level) else LocalContentColor.current.copy(alpha = 0.75f),
+                )
+            }
+            BatteryRing(d.level, 44.dp)
+        }
+    }
+}
+
+@Composable
+private fun BatteryRing(level: Int, size: Dp) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        if (level < 0) {
+            Icon(Icons.Filled.Bluetooth, null)
+        } else {
+            CircularProgressIndicator(
+                progress = { level / 100f },
+                modifier = Modifier.size(size),
+                color = levelColor(level),
+                strokeWidth = 4.dp,
+                trackColor = Color.White.copy(alpha = 0.15f),
+                strokeCap = StrokeCap.Round,
+            )
+            Text("$level", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun DeviceRow(d: BtDevice) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(deviceIcon(d.kind), null, Modifier.size(22.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(d.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (d.level >= 0) {
+            LinearProgressIndicator(
+                progress = { d.level / 100f },
+                modifier = Modifier.width(56.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = levelColor(d.level),
+                trackColor = Color.White.copy(alpha = 0.15f),
+                drawStopIndicator = {},
+            )
+            Spacer(Modifier.width(8.dp))
+            Text("${d.level}%", style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -546,6 +648,12 @@ private fun ControlsPage(svc: CapsuleService) {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, it.roundToInt(), 0)
             } catch (_: Exception) {
             }
+        }
+
+        val devices by BtHub.devices.collectAsState()
+        if (Prefs.config.value.showDevices && devices.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            devices.forEach { DeviceRow(it) }
         }
     }
 }
