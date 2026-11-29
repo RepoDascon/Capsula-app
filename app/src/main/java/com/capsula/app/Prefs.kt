@@ -11,6 +11,16 @@ class CapsulaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                getSharedPreferences("crash", MODE_PRIVATE).edit()
+                    .putString("last", java.util.Date().toString() + "\n" + e.stackTraceToString().take(4000))
+                    .commit()
+            } catch (_: Throwable) {
+            }
+            prev?.uncaughtException(t, e)
+        }
     }
 }
 

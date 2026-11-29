@@ -80,6 +80,8 @@ class CapsuleService : AccessibilityService() {
     private var added = false
     private var content: View? = null
     private var fullscreen = false
+    /** Só confiamos na detecção se a janela já viu a barra de status visível alguma vez. */
+    private var sawStatusBar = false
     private var foreground: String? = null
     private var imePackages: Set<String> = emptySet()
     private val gameCache = HashMap<String, Boolean>()
@@ -142,7 +144,10 @@ class CapsuleService : AccessibilityService() {
         content = cv
         // Detecta tela cheia: quando o app em primeiro plano esconde a barra de status.
         frame.setOnApplyWindowInsetsListener { v, insets ->
-            val fs = !insets.isVisible(WindowInsets.Type.statusBars())
+            val visible = insets.isVisible(WindowInsets.Type.statusBars())
+            if (visible) sawStatusBar = true
+            Bus.fullscreenSupported.value = sawStatusBar
+            val fs = sawStatusBar && !visible
             if (fs != fullscreen) {
                 fullscreen = fs
                 env.value++
@@ -167,13 +172,18 @@ class CapsuleService : AccessibilityService() {
         }
     }
 
-    private fun autoHide(c: Config): Boolean {
+    /** Motivo para esconder a cápsula agora, ou null se ela deve aparecer. */
+    private fun hideReason(c: Config): String? {
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val pkg = foreground
-        return (c.hideLandscape && landscape) ||
-            (c.hideFullscreen && fullscreen) ||
-            (pkg != null && pkg in c.hideApps) ||
-            (pkg != null && c.hideGames && isGame(pkg))
+        val name = { p: String -> AppInfo.load(this, p).second }
+        return when {
+            c.hideLandscape && landscape -> "celular deitado"
+            c.hideFullscreen && fullscreen -> "tela cheia"
+            pkg != null && pkg in c.hideApps -> "app na lista (${name(pkg)})"
+            pkg != null && c.hideGames && isGame(pkg) -> "jogo (${name(pkg)})"
+            else -> null
+        }
     }
 
     private fun applyConfig(c: Config, ringing: Boolean) {
@@ -183,13 +193,16 @@ class CapsuleService : AccessibilityService() {
         params.y = (c.offsetY * d).roundToInt()
         try {
             if (!c.enabled) {
+                Bus.hideReason.value = "desativada"
                 if (added) { wm.removeView(r); added = false }
                 Bus.expanded.value = false
                 return
             }
             // O alarme do timer aparece mesmo quando a cápsula estaria escondida.
-            val hide = !ringing && autoHide(c)
+            val reason = if (ringing) null else hideReason(c)
+            val hide = reason != null
             Bus.hidden.value = hide
+            Bus.hideReason.value = reason
             if (hide) Bus.expanded.value = false
             content?.visibility = if (hide) View.INVISIBLE else View.VISIBLE
             params.flags = if (hide) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -208,7 +221,7 @@ class CapsuleService : AccessibilityService() {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         // ignora a barra de status, o teclado e o próprio app
-        if (pkg == packageName || pkg == "com.android.systemui" || pkg in imePackages) return
+        if (pkg == "com.android.systemui" || pkg in imePackages) return
         if (pkg != foreground) {
             foreground = pkg
             env.value++

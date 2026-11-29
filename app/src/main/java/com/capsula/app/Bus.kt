@@ -62,6 +62,9 @@ object Bus {
     val page = MutableStateFlow(0)
     /** true quando a cápsula está escondida automaticamente (tela cheia, jogo, app escolhido). */
     val hidden = MutableStateFlow(false)
+    val hideReason = MutableStateFlow<String?>(null)
+    /** false se este aparelho não informa tela cheia para a cápsula. */
+    val fullscreenSupported = MutableStateFlow(false)
 }
 
 fun sendPendingIntent(ctx: Context, pi: PendingIntent): Boolean = try {

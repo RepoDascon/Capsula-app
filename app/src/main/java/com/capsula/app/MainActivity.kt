@@ -176,6 +176,8 @@ fun SettingsScreen(tick: Int) {
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { StatusCard(tick, accOn) }
+
             item {
                 Section("Permissões") {
                     PermRow("Acessibilidade", "Desenha a cápsula e executa as ações", accOn) {
@@ -368,6 +370,46 @@ fun SettingsScreen(tick: Int) {
             Prefs.update { it.copy(codes = it.codes + c) }
             addCode = false
         })
+    }
+}
+
+@Composable
+private fun StatusCard(tick: Int, accOn: Boolean) {
+    val ctx = LocalContext.current
+    val reason by Bus.hideReason.collectAsState()
+    val fsOk by Bus.fullscreenSupported.collectAsState()
+    var crash by remember(tick) {
+        mutableStateOf(ctx.getSharedPreferences("crash", Context.MODE_PRIVATE).getString("last", null))
+    }
+    val running = CapsuleService.instance != null
+    Section("Status") {
+        val (icon, text) = when {
+            !accOn -> "⚠️" to "Desligada: ative a Acessibilidade abaixo."
+            !running -> "⚠️" to "A Acessibilidade está ligada, mas o serviço não está rodando. Desative e ative de novo."
+            reason != null -> "🙈" to "Escondida agora: $reason."
+            else -> "✅" to "Funcionando e visível."
+        }
+        Text("$icon  $text")
+        if (running && !fsOk && Prefs.config.value.hideFullscreen) {
+            Text(
+                "Este celular não informa quando um app está em tela cheia. Para esconder em vídeos, adicione o app em \"Apps onde a cápsula some\".",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        crash?.let { log ->
+            Text("O app travou da última vez. Se puder, copie o erro e me envie:", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({
+                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("erro", log))
+                    Toast.makeText(ctx, "Erro copiado", Toast.LENGTH_SHORT).show()
+                }) { Text("Copiar erro") }
+                TextButton({
+                    ctx.getSharedPreferences("crash", Context.MODE_PRIVATE).edit().remove("last").apply()
+                    crash = null
+                }) { Text("Limpar") }
+            }
+        }
     }
 }
 
