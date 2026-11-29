@@ -110,6 +110,24 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import android.os.SystemClock
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.HourglassBottom
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.luminance
 
 private sealed interface CapEvent {
     data class Notif(val n: NotifEvent) : CapEvent
@@ -154,6 +172,16 @@ fun CapsuleRoot(svc: CapsuleService) {
         if (event == CapEvent.Charging) event = null
     }
 
+    // Timer / cronômetro / alarme
+    val timerEnd by Clock.timerEnd.collectAsState()
+    val timerPaused by Clock.timerPaused.collectAsState()
+    val swStart by Clock.swStart.collectAsState()
+    val swAcc by Clock.swAcc.collectAsState()
+    val ringing by Clock.ringing.collectAsState()
+    val hidden by Bus.hidden.collectAsState()
+    val clockOn = timerEnd > 0 || timerPaused > 0 || swStart > 0 || swAcc > 0
+    LaunchedEffect(ringing) { if (ringing) Bus.expanded.value = false }
+
     // Guarda o último conteúdo para que ele continue visível enquanto some (fade-out).
     var lastNotif by remember { mutableStateOf<NotifEvent?>(null) }
     var lastMedia by remember { mutableStateOf<MediaInfo?>(null) }
@@ -161,6 +189,7 @@ fun CapsuleRoot(svc: CapsuleService) {
     var deviceH by remember { mutableIntStateOf(0) }
     var notifH by remember { mutableIntStateOf(0) }
     var panelH by remember { mutableIntStateOf(0) }
+    var alarmH by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
     val e = event
@@ -170,34 +199,47 @@ fun CapsuleRoot(svc: CapsuleService) {
     if (e is CapEvent.Device) lastDevice = e.e
 
     val kind = when {
+        ringing -> Kind.ALARM
         expanded -> Kind.PANEL
         e is CapEvent.Notif -> Kind.NOTIF
         e is CapEvent.Charging -> Kind.CHARGE
         e is CapEvent.Device -> Kind.DEVICE
+        clockOn -> Kind.CLOCK
         m != null && m.playing && cfg.showMedia -> Kind.MEDIA
         else -> Kind.IDLE
+    }
+
+    // Visualizador de áudio: só liga enquanto a cápsula de música está visível.
+    val vizOn = kind == Kind.MEDIA && !hidden && cfg.realVisualizer
+    DisposableEffect(vizOn) {
+        if (vizOn) AudioViz.start(ctx) else AudioViz.stop()
+        onDispose { AudioViz.stop() }
     }
 
     // Tamanho-alvo da cápsula em cada estado.
     val cw = cfg.width
     val ch = cfg.height
     val ew = cfg.expandedWidth
+    val idleW = if (cfg.shape == "CIRCLE") ch else cw
     val targetW = when (kind) {
-        Kind.IDLE -> cw
+        Kind.IDLE -> idleW
         Kind.MEDIA -> cw + ch * 2 + 24
         Kind.CHARGE -> cw + ch * 2 + 40
-        Kind.NOTIF, Kind.PANEL, Kind.DEVICE -> ew
+        Kind.CLOCK -> cw + ch * 2 + 72
+        Kind.NOTIF, Kind.PANEL, Kind.DEVICE, Kind.ALARM -> ew
     }.dp
     val targetH = when (kind) {
         Kind.NOTIF -> if (notifH > 0) notifH else ch + 72
         Kind.PANEL -> if (panelH > 0) panelH else 320
         Kind.DEVICE -> if (deviceH > 0) deviceH else ch + 72
+        Kind.ALARM -> if (alarmH > 0) alarmH else ch + 72
         else -> ch
     }.dp
+    val rounded = cfg.shape == "ROUNDED"
     val targetR = when (kind) {
-        Kind.NOTIF, Kind.DEVICE -> 28
-        Kind.PANEL -> 32
-        else -> ch / 2
+        Kind.NOTIF, Kind.DEVICE, Kind.ALARM -> if (rounded) 18 else 28
+        Kind.PANEL -> if (rounded) 20 else 32
+        else -> if (rounded) minOf(ch / 2, 12) else ch / 2
     }.dp
 
     val w = remember { Animatable(targetW, Dp.VectorConverter) }
@@ -216,31 +258,67 @@ fun CapsuleRoot(svc: CapsuleService) {
         svc.resize(targetW.value, targetH.value)
     }
 
-    val scheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else darkColorScheme()
+    val baseScheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else darkColorScheme()
+    // Cor de destaque: segue a capa do álbum quando há música.
+    val art = lastMedia?.art
+    val album = remember(art) { albumColor(art) }
+    val accentTarget = if (cfg.albumColor && m != null && album != null) album else baseScheme.primary
+    val accent by animateColorAsState(accentTarget, tween(700), label = "accent")
+    val scheme = baseScheme.copy(
+        primary = accent,
+        onPrimary = if (accent.luminance() > 0.5f) Color.Black else Color.White,
+    )
     val closeSource = remember { MutableInteractionSource() }
     val panelSource = remember { MutableInteractionSource() }
 
+    // Borda arco-íris animada
+    val rainbowShift by rememberInfiniteTransition(label = "rainbow").animateFloat(
+        0f, 600f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "shift",
+    )
+
     MaterialTheme(colorScheme = scheme) {
         val bg = when (cfg.bgStyle) {
-            "YOU" -> scheme.primaryContainer
+            "YOU" -> baseScheme.primaryContainer
             "GRAY" -> Color(0xFF202124)
+            "GLASS" -> Color(0xC7141414)
             else -> Color.Black
         }
-        val fg = if (cfg.bgStyle == "YOU") scheme.onPrimaryContainer else Color.White
+        val fg = if (cfg.bgStyle == "YOU") baseScheme.onPrimaryContainer else Color.White
+        val shape = RoundedCornerShape(r.value)
+        val borderMod = when (cfg.border) {
+            "YOU" -> Modifier.border(1.5.dp, baseScheme.primary, shape)
+            "ALBUM" -> Modifier.border(1.5.dp, accent, shape)
+            "RAINBOW" -> Modifier.border(
+                2.dp,
+                Brush.linearGradient(
+                    Rainbow,
+                    start = Offset(rainbowShift, 0f),
+                    end = Offset(rainbowShift + 300f, 300f),
+                    tileMode = TileMode.Mirror,
+                ),
+                shape,
+            )
+            else -> Modifier
+        }
 
         val gestures = if (expanded) {
             // toques em áreas vazias do painel não fecham nem atravessam
             Modifier.clickable(panelSource, null) {}
-        } else Modifier.pointerInput(cfg, event) {
+        } else Modifier.pointerInput(cfg, event, ringing) {
             detectTapGestures(
                 onTap = {
                     val ev = event
-                    if (ev is CapEvent.Notif) {
+                    if (ringing) {
+                        Clock.stopAlarm()
+                    } else if (ev is CapEvent.Notif) {
                         event = null
                         svc.openNotif(ev.n)
                     } else if (ev is CapEvent.Device) {
                         event = null
                         Bus.page.value = 1
+                        Bus.expanded.value = true
+                    } else if (ev == null && clockOn && Action.of(cfg.tapAction) == Action.EXPAND) {
+                        Bus.page.value = 4
                         Bus.expanded.value = true
                     } else {
                         svc.run(Action.of(cfg.tapAction), cfg.tapApp)
@@ -262,8 +340,9 @@ fun CapsuleRoot(svc: CapsuleService) {
                 Box(
                     Modifier
                         .size(w.value, h.value)
-                        .clip(RoundedCornerShape(r.value))
+                        .clip(shape)
                         .background(bg)
+                        .then(borderMod)
                         .then(gestures)
                 ) {
                     AnimatedContent(
@@ -286,6 +365,7 @@ fun CapsuleRoot(svc: CapsuleService) {
                                     if (k == Kind.PANEL) panelH = dp
                                     if (k == Kind.NOTIF) notifH = dp
                                     if (k == Kind.DEVICE) deviceH = dp
+                                    if (k == Kind.ALARM) alarmH = dp
                                 }
                         ) {
                             when (k) {
@@ -294,7 +374,9 @@ fun CapsuleRoot(svc: CapsuleService) {
                                 Kind.CHARGE -> ChargePill(cfg)
                                 Kind.DEVICE -> lastDevice?.let { DevicePill(cfg, it) }
                                 Kind.MEDIA -> lastMedia?.let { MediaPill(cfg, it) }
-                                Kind.IDLE -> Spacer(Modifier.size(cw.dp, ch.dp))
+                                Kind.CLOCK -> ClockPill(cfg)
+                                Kind.ALARM -> AlarmPill(cfg)
+                                Kind.IDLE -> Spacer(Modifier.size(idleW.dp, ch.dp))
                             }
                         }
                     }
@@ -304,9 +386,72 @@ fun CapsuleRoot(svc: CapsuleService) {
     }
 }
 
-private enum class Kind { IDLE, MEDIA, CHARGE, NOTIF, PANEL, DEVICE }
+private enum class Kind { IDLE, MEDIA, CHARGE, NOTIF, PANEL, DEVICE, CLOCK, ALARM }
 
 private val SizeSpring = spring<Dp>(dampingRatio = 0.8f, stiffness = 420f)
+
+private val Orange = Color(0xFFFF9F0A)
+
+private val Rainbow = listOf(
+    Color(0xFFFF453A), Color(0xFFFF9F0A), Color(0xFFFFD60A), Color(0xFF32D74B),
+    Color(0xFF64D2FF), Color(0xFF0A84FF), Color(0xFFBF5AF2),
+)
+
+/** Recompõe a cada [ms] enquanto estiver na tela (para relógios ao vivo). */
+@Composable
+private fun ticker(ms: Long): Long {
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(ms)
+            now = SystemClock.elapsedRealtime()
+        }
+    }
+    return now
+}
+
+@Composable
+private fun ClockPill(cfg: Config) {
+    ticker(200)
+    val timer = Clock.timerActive()
+    val paused = timer && !Clock.timerRunning() || (!timer && !Clock.swRunning())
+    val color = if (timer) Orange else MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.height(cfg.height.dp).width((cfg.width + cfg.height * 2 + 72).dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Icon(if (timer) Icons.Filled.HourglassBottom else Icons.Filled.Timer, null, tint = color)
+        Text(
+            if (timer) fmtClock(Clock.timerRemaining()) else fmtClock(Clock.swElapsed()),
+            color = color.copy(alpha = if (paused) 0.6f else 1f),
+            fontWeight = FontWeight.Bold,
+            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+        )
+    }
+}
+
+@Composable
+private fun AlarmPill(cfg: Config) {
+    Column(Modifier.width(cfg.expandedWidth.dp).padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+        Spacer(Modifier.height(cfg.height.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).clip(CircleShape).background(Orange),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Filled.HourglassBottom, null, tint = Color.Black) }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Timer", fontWeight = FontWeight.SemiBold)
+                Text("Tempo esgotado!", style = MaterialTheme.typography.bodySmall, color = Orange)
+            }
+            FilledIconButton(
+                { Clock.stopAlarm() },
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = Orange, contentColor = Color.Black),
+            ) { Icon(Icons.Filled.Stop, "Parar") }
+        }
+    }
+}
 
 // ---------- estados compactos ----------
 
@@ -451,16 +596,26 @@ private fun Art(bmp: Bitmap?, size: Dp, shape: Shape) {
 
 @Composable
 private fun Bars(modifier: Modifier = Modifier) {
-    val t = rememberInfiniteTransition(label = "bars")
     val color = MaterialTheme.colorScheme.primary
+    val alive by AudioViz.alive.collectAsState()
+    val bands by AudioViz.bands.collectAsState()
+    val t = rememberInfiniteTransition(label = "bars")
     Row(
-        modifier.height(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier.height(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf(420, 300, 520, 360).forEach { d ->
-            val f by t.animateFloat(0.25f, 1f, infiniteRepeatable(tween(d), RepeatMode.Reverse), label = "bar")
-            Box(Modifier.width(3.dp).fillMaxHeight(f).clip(RoundedCornerShape(2.dp)).background(color))
+        listOf(420, 300, 520, 360).forEachIndexed { i, d ->
+            val fake by t.animateFloat(0.25f, 1f, infiniteRepeatable(tween(d), RepeatMode.Reverse), label = "bar")
+            val real by animateFloatAsState(
+                (0.18f + bands.getOrElse(i) { 0f } * 0.82f).coerceIn(0.18f, 1f),
+                spring(dampingRatio = 0.6f, stiffness = 900f),
+                label = "real",
+            )
+            Box(
+                Modifier.width(3.5.dp).fillMaxHeight(if (alive) real else fake)
+                    .clip(RoundedCornerShape(2.dp)).background(color)
+            )
         }
     }
 }
@@ -474,12 +629,13 @@ private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
         Spacer(Modifier.height(cfg.height.dp + 4.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             val tabs = listOf(
-                Icons.Filled.MusicNote to "Mídia",
-                Icons.Filled.Tune to "Controles",
-                Icons.Filled.Apps to "Atalhos",
-                Icons.Filled.QrCode2 to "Códigos",
+                Triple(Icons.Filled.MusicNote, "Mídia", 0),
+                Triple(Icons.Filled.Tune, "Controles", 1),
+                Triple(Icons.Filled.Timer, "Timer", 4),
+                Triple(Icons.Filled.Apps, "Atalhos", 2),
+                Triple(Icons.Filled.QrCode2, "Códigos", 3),
             )
-            tabs.forEachIndexed { i, (icon, label) ->
+            tabs.forEach { (icon, label, i) ->
                 val sel = page == i
                 Box(
                     Modifier
@@ -506,6 +662,7 @@ private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
                 0 -> MediaPage(media)
                 1 -> ControlsPage(svc)
                 2 -> ShortcutsPage(svc, cfg)
+                4 -> TimerPage()
                 else -> CodesPage(cfg)
             }
         }
@@ -682,6 +839,95 @@ private fun SliderRow(icon: ImageVector, value: Float, range: ClosedFloatingPoin
         Icon(icon, null, Modifier.size(22.dp))
         Spacer(Modifier.width(10.dp))
         Slider(value = value, onValueChange = onChange, modifier = Modifier.weight(1f), valueRange = range)
+    }
+}
+
+@Composable
+private fun TimerPage() {
+    ticker(50)
+    val timerEnd by Clock.timerEnd.collectAsState()
+    val timerPaused by Clock.timerPaused.collectAsState()
+    val total by Clock.timerTotal.collectAsState()
+    val swStart by Clock.swStart.collectAsState()
+    val swAcc by Clock.swAcc.collectAsState()
+    var mode by remember { mutableIntStateOf(if (Clock.swActive() && !Clock.timerActive()) 1 else 0) }
+    val chipBg = Color.White.copy(alpha = 0.10f)
+
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            Modifier.clip(CircleShape).background(chipBg).padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf("Timer", "Cronômetro").forEachIndexed { i, label ->
+                val sel = mode == i
+                Text(
+                    label,
+                    Modifier
+                        .clip(CircleShape)
+                        .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
+                        .clickable { mode = i }
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    color = if (sel) MaterialTheme.colorScheme.onPrimary else LocalContentColor.current,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        val big = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+
+        if (mode == 0) {
+            val active = timerEnd > 0 || timerPaused > 0
+            val running = timerEnd > 0
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ Clock.addTime(-60_000) }, enabled = active || total > 60_000) { Icon(Icons.Filled.Remove, "−1 min") }
+                Text(fmtClock(Clock.timerRemaining()), style = big, color = if (active) Orange else LocalContentColor.current)
+                IconButton({ Clock.addTime(60_000) }) { Icon(Icons.Filled.Add, "+1 min") }
+            }
+            if (!active) {
+                Spacer(Modifier.height(6.dp))
+                listOf(1, 3, 5, 10, 15, 30).chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 3.dp)) {
+                        row.forEach { min ->
+                            val sel = total == min * 60_000L
+                            Text(
+                                "$min min",
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else chipBg)
+                                    .clickable { Clock.setTotal(min * 60_000L) }
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (active) {
+                    IconButton({ Clock.resetTimer() }) { Icon(Icons.Filled.Refresh, "Zerar") }
+                }
+                FilledIconButton(
+                    { if (running) Clock.pauseTimer() else Clock.startTimer() },
+                    Modifier.size(56.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = Orange, contentColor = Color.Black),
+                ) {
+                    Icon(if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(30.dp))
+                }
+            }
+        } else {
+            val running = swStart > 0
+            Text(fmtStopwatch(Clock.swElapsed()), style = big)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (running || swAcc > 0) {
+                    IconButton({ Clock.swReset() }) { Icon(Icons.Filled.Refresh, "Zerar") }
+                }
+                FilledIconButton({ Clock.swToggle() }, Modifier.size(56.dp)) {
+                    Icon(if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(30.dp))
+                }
+            }
+        }
     }
 }
 

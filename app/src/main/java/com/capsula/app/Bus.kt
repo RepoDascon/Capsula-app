@@ -33,6 +33,8 @@ enum class Action(val label: String) {
     BACK("Voltar"),
     RECENTS("Apps recentes"),
     CODES("Mostrar códigos"),
+    TIMER("Abrir timer"),
+    STOPWATCH("Iniciar/pausar cronômetro"),
     OPEN_APP("Abrir um app");
 
     companion object {
@@ -58,6 +60,8 @@ object Bus {
     val chargeEvent = MutableStateFlow(0L)
     val expanded = MutableStateFlow(false)
     val page = MutableStateFlow(0)
+    /** true quando a cápsula está escondida automaticamente (tela cheia, jogo, app escolhido). */
+    val hidden = MutableStateFlow(false)
 }
 
 fun sendPendingIntent(ctx: Context, pi: PendingIntent): Boolean = try {

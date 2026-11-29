@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.BatteryManager
@@ -12,8 +13,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.content.ContextCompat
@@ -27,6 +31,8 @@ import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -72,6 +78,12 @@ class CapsuleService : AccessibilityService() {
     private lateinit var wm: WindowManager
     private var root: TouchFrame? = null
     private var added = false
+    private var content: View? = null
+    private var fullscreen = false
+    private var foreground: String? = null
+    private var imePackages: Set<String> = emptySet()
+    private val gameCache = HashMap<String, Boolean>()
+    private val env = MutableStateFlow(0)
     private val owner = OverlayOwner()
     private val scope = MainScope()
     private val handler = Handler(Looper.getMainLooper())
@@ -113,43 +125,95 @@ class CapsuleService : AccessibilityService() {
         Torch.init(this)
         MediaHub.attach(this)
         BtHub.start(this)
+        Clock.init(this)
+        imePackages = try {
+            getSystemService(InputMethodManager::class.java).enabledInputMethodList.map { it.packageName }.toSet()
+        } catch (_: Exception) {
+            emptySet()
+        }
         ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         owner.start()
         val frame = TouchFrame(this) { Bus.expanded.value = false }
         frame.setViewTreeLifecycleOwner(owner)
         frame.setViewTreeSavedStateRegistryOwner(owner)
-        frame.addView(ComposeView(this).apply { setContent { CapsuleRoot(this@CapsuleService) } })
+        val cv = ComposeView(this).apply { setContent { CapsuleRoot(this@CapsuleService) } }
+        frame.addView(cv)
+        content = cv
+        // Detecta tela cheia: quando o app em primeiro plano esconde a barra de status.
+        frame.setOnApplyWindowInsetsListener { v, insets ->
+            val fs = !insets.isVisible(WindowInsets.Type.statusBars())
+            if (fs != fullscreen) {
+                fullscreen = fs
+                env.value++
+            }
+            v.onApplyWindowInsets(insets)
+        }
         root = frame
         val c = Prefs.config.value
         resize(c.width.toFloat(), c.height.toFloat())
 
-        scope.launch { Prefs.config.collect { applyConfig(it) } }
+        scope.launch {
+            combine(Prefs.config, env, Clock.ringing) { c, _, ringing -> c to ringing }
+                .collect { (c, ringing) -> applyConfig(c, ringing) }
+        }
     }
 
-    private fun applyConfig(c: Config) {
+    private fun isGame(pkg: String): Boolean = gameCache.getOrPut(pkg) {
+        try {
+            packageManager.getApplicationInfo(pkg, 0).category == ApplicationInfo.CATEGORY_GAME
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun autoHide(c: Config): Boolean {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val pkg = foreground
+        return (c.hideLandscape && landscape) ||
+            (c.hideFullscreen && fullscreen) ||
+            (pkg != null && pkg in c.hideApps) ||
+            (pkg != null && c.hideGames && isGame(pkg))
+    }
+
+    private fun applyConfig(c: Config, ringing: Boolean) {
         val r = root ?: return
         val d = resources.displayMetrics.density
         params.x = (c.offsetX * d).roundToInt()
         params.y = (c.offsetY * d).roundToInt()
-        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val show = c.enabled && !(c.hideLandscape && landscape)
         try {
-            when {
-                show && !added -> { wm.addView(r, params); added = true }
-                !show && added -> { wm.removeView(r); added = false; Bus.expanded.value = false }
-                added -> wm.updateViewLayout(r, params)
+            if (!c.enabled) {
+                if (added) { wm.removeView(r); added = false }
+                Bus.expanded.value = false
+                return
             }
+            // O alarme do timer aparece mesmo quando a cápsula estaria escondida.
+            val hide = !ringing && autoHide(c)
+            Bus.hidden.value = hide
+            if (hide) Bus.expanded.value = false
+            content?.visibility = if (hide) View.INVISIBLE else View.VISIBLE
+            params.flags = if (hide) params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            else params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            if (!added) { wm.addView(r, params); added = true } else wm.updateViewLayout(r, params)
         } catch (_: Exception) {
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        applyConfig(Prefs.config.value)
+        env.value++
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        val pkg = event.packageName?.toString() ?: return
+        // ignora a barra de status, o teclado e o próprio app
+        if (pkg == packageName || pkg == "com.android.systemui" || pkg in imePackages) return
+        if (pkg != foreground) {
+            foreground = pkg
+            env.value++
+        }
+    }
     override fun onInterrupt() {}
 
     override fun onDestroy() {
@@ -192,6 +256,8 @@ class CapsuleService : AccessibilityService() {
                 Bus.expanded.value = !Bus.expanded.value
             }
             Action.CODES -> { Bus.page.value = 3; Bus.expanded.value = true }
+            Action.TIMER -> { Bus.page.value = 4; Bus.expanded.value = true }
+            Action.STOPWATCH -> Clock.swToggle()
             Action.MEDIA_PLAY_PAUSE -> MediaHub.playPause()
             Action.MEDIA_NEXT -> MediaHub.next()
             Action.MEDIA_PREV -> MediaHub.prev()

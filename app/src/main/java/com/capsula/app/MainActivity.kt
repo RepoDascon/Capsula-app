@@ -156,6 +156,12 @@ fun SettingsScreen(tick: Int) {
         if (ok) BtHub.start(ctx)
         else open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
     }
+    var micOn by remember(tick) { mutableStateOf(AudioViz.hasPermission(ctx)) }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        micOn = ok
+        if (ok) Prefs.update { it.copy(realVisualizer = true) }
+        else open(ctx, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${ctx.packageName}")))
+    }
 
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -184,6 +190,9 @@ fun SettingsScreen(tick: Int) {
                     PermRow("Dispositivos por perto", "Bateria dos fones Bluetooth", btOn) {
                         if (Build.VERSION.SDK_INT >= 31) btLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                     }
+                    PermRow("Áudio (visualizador)", "O Android chama de \"Microfone\", mas nada é gravado", micOn) {
+                        micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                     if (!accOn || !notifOn) {
                         Text(
                             "Se aparecer \"Configuração restrita\": toque no botão abaixo, depois no menu ⋮ do canto superior e em \"Permitir configurações restritas\". Volte e ative de novo.",
@@ -205,15 +214,58 @@ fun SettingsScreen(tick: Int) {
                     NumSlider("Largura", cfg.width, 30..300) { v -> Prefs.update { it.copy(width = v) } }
                     NumSlider("Altura", cfg.height, 20..90) { v -> Prefs.update { it.copy(height = v) } }
                     NumSlider("Largura do painel aberto", cfg.expandedWidth, 260..440) { v -> Prefs.update { it.copy(expandedWidth = v) } }
-                    Text("Cor", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("BLACK" to "Preto", "YOU" to "Material You", "GRAY" to "Grafite").forEach { (k, l) ->
-                            FilterChip(
-                                selected = cfg.bgStyle == k,
-                                onClick = { Prefs.update { it.copy(bgStyle = k) } },
-                                label = { Text(l) },
-                            )
+                }
+            }
+
+            item {
+                Section("Aparência") {
+                    ChipGroup(
+                        "Formato",
+                        listOf("PILL" to "Cápsula", "CIRCLE" to "Círculo", "ROUNDED" to "Arredondado"),
+                        cfg.shape,
+                    ) { k -> Prefs.update { it.copy(shape = k) } }
+                    ChipGroup(
+                        "Fundo",
+                        listOf("BLACK" to "Preto", "GLASS" to "Vidro", "GRAY" to "Grafite", "YOU" to "Material You"),
+                        cfg.bgStyle,
+                    ) { k -> Prefs.update { it.copy(bgStyle = k) } }
+                    ChipGroup(
+                        "Borda",
+                        listOf("NONE" to "Nenhuma", "YOU" to "Material You", "ALBUM" to "Cor do álbum", "RAINBOW" to "Arco-íris"),
+                        cfg.border,
+                    ) { k -> Prefs.update { it.copy(border = k) } }
+                    SwitchRow("Cor acompanha a capa do álbum", cfg.albumColor) { v -> Prefs.update { it.copy(albumColor = v) } }
+                    SwitchRow("Barras reagem ao som", cfg.realVisualizer && micOn) { v ->
+                        if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        else Prefs.update { it.copy(realVisualizer = v) }
+                    }
+                }
+            }
+
+            item {
+                Section("Ocultar automaticamente") {
+                    SwitchRow("Em tela cheia (vídeos, fotos)", cfg.hideFullscreen) { v -> Prefs.update { it.copy(hideFullscreen = v) } }
+                    SwitchRow("Em jogos", cfg.hideGames) { v -> Prefs.update { it.copy(hideGames = v) } }
+                    SwitchRow("Com o celular deitado", cfg.hideLandscape) { v -> Prefs.update { it.copy(hideLandscape = v) } }
+                    Text("Apps onde a cápsula some", style = MaterialTheme.typography.labelLarge)
+                    cfg.hideApps.forEach { pkg ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val info = remember(pkg) { AppInfo.load(ctx, pkg) }
+                            val icon = info.first
+                            if (icon != null) Image(icon, null, Modifier.size(32.dp)) else Spacer(Modifier.size(32.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(info.second, Modifier.weight(1f))
+                            IconButton({ Prefs.update { it.copy(hideApps = it.hideApps - pkg) } }) {
+                                Icon(Icons.Filled.Delete, "Remover")
+                            }
                         }
+                    }
+                    OutlinedButton({
+                        picker = { p -> Prefs.update { if (p in it.hideApps) it else it.copy(hideApps = it.hideApps + p) } }
+                    }) {
+                        Icon(Icons.Filled.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Adicionar app")
                     }
                 }
             }
@@ -239,7 +291,6 @@ fun SettingsScreen(tick: Int) {
                     SwitchRow("Aviso de carregamento", cfg.showCharging) { v -> Prefs.update { it.copy(showCharging = v) } }
                     SwitchRow("Bateria dos fones ao conectar", cfg.showDevices) { v -> Prefs.update { it.copy(showDevices = v) } }
                     SwitchRow("Aviso de bateria fraca do fone", cfg.lowBatteryAlert) { v -> Prefs.update { it.copy(lowBatteryAlert = v) } }
-                    SwitchRow("Ocultar com o celular deitado", cfg.hideLandscape) { v -> Prefs.update { it.copy(hideLandscape = v) } }
                     SwitchRow("Vibrar no toque longo", cfg.haptics) { v -> Prefs.update { it.copy(haptics = v) } }
                     NumSlider("Duração do pop-up (segundos)", cfg.popupSeconds, 2..10) { v -> Prefs.update { it.copy(popupSeconds = v) } }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -250,6 +301,7 @@ fun SettingsScreen(tick: Int) {
                         OutlinedButton({
                             BtHub.event.value = BtEvent(System.currentTimeMillis(), BtDevice("teste", "Galaxy Buds FE", 72, "HEAD"), false)
                         }) { Text("Testar fone") }
+                        OutlinedButton({ Clock.startTimer(5_000) }) { Text("Testar timer (5 s)") }
                     }
                 }
             }
@@ -325,6 +377,17 @@ private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) 
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             content()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChipGroup(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    Text(label, style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (k, l) ->
+            FilterChip(selected = selected == k, onClick = { onSelect(k) }, label = { Text(l) })
         }
     }
 }

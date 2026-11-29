@@ -39,6 +39,13 @@ data class Config(
     val doubleApp: String = "",
     val longAction: String = Action.FLASHLIGHT.name,
     val longApp: String = "",
+    val shape: String = "PILL",          // PILL, CIRCLE, ROUNDED
+    val border: String = "NONE",         // NONE, YOU, ALBUM, RAINBOW
+    val albumColor: Boolean = true,
+    val realVisualizer: Boolean = true,
+    val hideFullscreen: Boolean = true,
+    val hideGames: Boolean = true,
+    val hideApps: List<String> = emptyList(),
     val shortcuts: List<String> = emptyList(),
     val codes: List<Code> = emptyList(),
 )
@@ -86,6 +93,13 @@ object Prefs {
         put("doubleApp", c.doubleApp)
         put("longAction", c.longAction)
         put("longApp", c.longApp)
+        put("shape", c.shape)
+        put("border", c.border)
+        put("albumColor", c.albumColor)
+        put("realVisualizer", c.realVisualizer)
+        put("hideFullscreen", c.hideFullscreen)
+        put("hideGames", c.hideGames)
+        put("hideApps", JSONArray(c.hideApps))
         put("shortcuts", JSONArray(c.shortcuts))
         put("codes", JSONArray().apply {
             c.codes.forEach {
@@ -99,6 +113,7 @@ object Prefs {
         val d = Config()
         val sc = o.optJSONArray("shortcuts")
         val cd = o.optJSONArray("codes")
+        val ha = o.optJSONArray("hideApps")
         return Config(
             enabled = o.optBoolean("enabled", d.enabled),
             offsetX = o.optInt("offsetX", d.offsetX),
@@ -121,6 +136,13 @@ object Prefs {
             doubleApp = o.optString("doubleApp", d.doubleApp),
             longAction = o.optString("longAction", d.longAction),
             longApp = o.optString("longApp", d.longApp),
+            shape = o.optString("shape", d.shape),
+            border = o.optString("border", d.border),
+            albumColor = o.optBoolean("albumColor", d.albumColor),
+            realVisualizer = o.optBoolean("realVisualizer", d.realVisualizer),
+            hideFullscreen = o.optBoolean("hideFullscreen", d.hideFullscreen),
+            hideGames = o.optBoolean("hideGames", d.hideGames),
+            hideApps = if (ha == null) emptyList() else List(ha.length()) { ha.getString(it) },
             shortcuts = if (sc == null) emptyList() else List(sc.length()) { sc.getString(it) },
             codes = if (cd == null) emptyList() else List(cd.length()) {
                 val j = cd.getJSONObject(it)
