@@ -1082,8 +1082,11 @@ private fun ControlsPage(svc: CapsuleService) {
 
         // Controle de ruído dos Galaxy Buds
         val budsAll by BudsBattery.levels.collectAsState()
+        val btList by BtHub.devices.collectAsState()
         val buds = BudsBattery.currentAddress()?.let { budsAll[it] }
-        if (buds != null && Prefs.config.value.budsDetail) {
+        val hasBuds = buds != null || btList.any { it.kind == "HEAD" && it.name.contains("Buds", ignoreCase = true) }
+        if (hasBuds && Prefs.config.value.budsDetail) {
+            val noise = buds?.noise ?: -1
             Row(
                 Modifier.fillMaxWidth().clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1093,7 +1096,7 @@ private fun ControlsPage(svc: CapsuleService) {
                     BudsBattery.NOISE_AMBIENT to "Ambiente",
                     BudsBattery.NOISE_ANC to "Cancelar ruído",
                 ).forEach { (mode, label) ->
-                    val sel = buds.noise == mode
+                    val sel = noise == mode
                     Text(
                         label,
                         Modifier
@@ -1143,18 +1146,20 @@ private fun ControlsPage(svc: CapsuleService) {
 
         // Bateria do celular: nível e temperatura
         val batt by Bus.battery.collectAsState()
-        if (batt.temp > 0f) {
+        if (batt.level >= 0) {
             val hot = batt.temp >= 42f
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (batt.charging) Icons.Filled.Bolt else Icons.Filled.BatteryFull, null, Modifier.size(22.dp), tint = levelColor(batt.level))
                 Spacer(Modifier.width(10.dp))
                 Text("${batt.level}%", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Icon(Icons.Filled.Thermostat, null, Modifier.size(18.dp), tint = if (hot) Color(0xFFFF453A) else LocalContentColor.current)
-                Text(
-                    "%.1f °C".format(batt.temp).replace('.', ','),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (hot) Color(0xFFFF453A) else LocalContentColor.current,
-                )
+                if (batt.temp > 0f) {
+                    Icon(Icons.Filled.Thermostat, null, Modifier.size(18.dp), tint = if (hot) Color(0xFFFF453A) else LocalContentColor.current)
+                    Text(
+                        "%.1f °C".format(batt.temp).replace('.', ','),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (hot) Color(0xFFFF453A) else LocalContentColor.current,
+                    )
+                }
             }
         }
 

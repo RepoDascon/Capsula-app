@@ -59,7 +59,8 @@ data class BatteryInfo(val level: Int, val charging: Boolean, val temp: Float = 
 /** Estado compartilhado entre o serviço, a cápsula e a tela de configurações. */
 object Bus {
     val notif = MutableStateFlow<NotifEvent?>(null)
-    val battery = MutableStateFlow(BatteryInfo(0, false))
+    /** level = -1 enquanto ainda não foi lida. */
+    val battery = MutableStateFlow(BatteryInfo(-1, false))
     val chargeEvent = MutableStateFlow(0L)
     val expanded = MutableStateFlow(false)
     val page = MutableStateFlow(0)

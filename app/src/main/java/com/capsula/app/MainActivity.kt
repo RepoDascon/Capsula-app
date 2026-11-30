@@ -566,6 +566,30 @@ private fun StatusCard(tick: Int, accOn: Boolean) {
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        val batt by Bus.battery.collectAsState()
+        val budsStatus by BudsBattery.status.collectAsState()
+        val bt by BtHub.devices.collectAsState()
+        if (running) {
+            Text(
+                "Bateria lida: " + if (batt.level >= 0) "${batt.level}% · ${"%.1f".format(batt.temp).replace('.', ',')} °C" else "ainda não",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            val head = bt.firstOrNull { it.kind == "HEAD" }
+            Text(
+                "Fones: " + (head?.name ?: "nenhum conectado") +
+                    if (head != null && Prefs.config.value.budsDetail) "\n$budsStatus" else "",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (head != null && Prefs.config.value.budsDetail) {
+                OutlinedButton({ BudsBattery.fetch(ctx, head.address) }) { Text("Ler fones agora") }
+            }
+            if (!BtHub.hasPermission(ctx)) {
+                Text(
+                    "Sem a permissão \"Dispositivos por perto\", a cápsula não vê os fones.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
         crash?.let { log ->
             Text("O app travou da última vez. Se puder, copie o erro e me envie:", style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

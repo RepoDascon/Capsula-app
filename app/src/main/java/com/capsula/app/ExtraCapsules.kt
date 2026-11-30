@@ -86,7 +86,7 @@ fun ExtraCapsule(slot: Int) {
 
     val content: ExtraContent? = when (type) {
         ExtraType.NONE -> null
-        ExtraType.BATTERY -> ExtraContent(
+        ExtraType.BATTERY -> if (batt.level < 0) null else ExtraContent(
             when {
                 batt.charging -> Icons.Filled.BatteryChargingFull
                 batt.level > 80 -> Icons.Filled.BatteryFull

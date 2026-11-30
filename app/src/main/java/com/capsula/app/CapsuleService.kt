@@ -149,12 +149,38 @@ class CapsuleService : AccessibilityService() {
         disableMoveAnimation(this)
     }
 
+    private val batteryPoll = object : Runnable {
+        override fun run() {
+            readBatteryNow()
+            handler.postDelayed(this, 60_000)
+        }
+    }
+
+    private fun readBatteryNow() {
+        try {
+            val sticky = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            if (sticky != null) {
+                batteryReceiver.onReceive(this, sticky)
+                return
+            }
+        } catch (_: Exception) {
+        }
+        // plano B: só o nível, pelo BatteryManager
+        try {
+            val bm = getSystemService(BatteryManager::class.java)
+            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (pct in 0..100) Bus.battery.value = Bus.battery.value.copy(level = pct, charging = bm.isCharging)
+        } catch (_: Exception) {
+        }
+    }
+
     private var firstBattery = true
     private var hotAlerted = false
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
+            if (level < 0) return
             val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             val old = Bus.battery.value
             val pct = level * 100 / scale
@@ -173,7 +199,7 @@ class CapsuleService : AccessibilityService() {
                     Automations.fire(c, Trigger.CHARGE_ON)
                 }
                 if (!plugged && old.charging) Automations.fire(c, Trigger.CHARGE_OFF)
-                if (plugged && pct >= 100 && old.level in 0..99 && Prefs.config.value.fullChargeAlert) {
+                if (plugged && pct >= 100 && old.level in 1..99 && Prefs.config.value.fullChargeAlert) {
                     Sys.post("FULL", "Bateria cheia", "Pode desconectar o carregador", 0xFF32D74B)
                 }
             }
@@ -196,7 +222,12 @@ class CapsuleService : AccessibilityService() {
         } catch (_: Exception) {
             emptySet()
         }
-        ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        try {
+            ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_EXPORTED)
+        } catch (_: Exception) {
+        }
+        // Lê a bateria diretamente agora e a cada minuto (alguns aparelhos não entregam o aviso à cápsula)
+        handler.post(batteryPoll)
 
         owner.start()
         val frame = TouchFrame(this) { Bus.expanded.value = false }
@@ -315,6 +346,7 @@ class CapsuleService : AccessibilityService() {
         instance = null
         scope.cancel()
         BtHub.stop(this)
+        handler.removeCallbacks(batteryPoll)
         Sys.stop(this)
         removeEdge()
         removeExtras()

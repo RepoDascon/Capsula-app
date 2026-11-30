@@ -60,6 +60,13 @@ object BudsBattery {
 
     /** Endereço Bluetooth → níveis. */
     val levels = MutableStateFlow<Map<String, BudsLevels>>(emptyMap())
+    /** Resultado da última comunicação com os fones (aparece no quadro de Status). */
+    val status = MutableStateFlow("Ainda não conectou aos fones")
+
+    private fun setStatus(msg: String) {
+        val t = java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date())
+        handler.post { status.value = "$t — $msg" }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private val busy = HashSet<String>()
@@ -117,9 +124,17 @@ object BudsBattery {
                 val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter ?: return@thread
                 val dev = adapter.getRemoteDevice(addr)
                 if (!isGalaxyBuds(dev)) return@thread
-                read(dev)?.let { lv -> handler.post { levels.value = levels.value + (addr to lv) } }
-            } catch (_: Throwable) {
+                setStatus("Conectando aos fones…")
+                val lv = read(dev)
+                if (lv != null) {
+                    handler.post { levels.value = levels.value + (addr to lv) }
+                    setStatus("OK: E ${lv.left}% · D ${lv.right}%" + if (lv.case >= 0) " · estojo ${lv.case}%" else "")
+                } else {
+                    setStatus("Conectou, mas os fones não enviaram o status")
+                }
+            } catch (e: Throwable) {
                 // sem acesso ao canal (ex.: ocupado pelo Galaxy Wearable): fica só o número único
+                setStatus("Não conectou (${e.javaClass.simpleName}: ${e.message ?: "sem detalhes"}). O Galaxy Wearable pode estar usando o canal.")
             } finally {
                 synchronized(busy) { busy -= addr }
             }
@@ -129,7 +144,12 @@ object BudsBattery {
     /** Endereço dos Galaxy Buds conectados (o primeiro), ou null. */
     fun currentAddress(): String? =
         levels.value.keys.firstOrNull { it != "teste" }
+            ?: BtHub.devices.value.firstOrNull { it.kind == "HEAD" && it.name.contains("Buds", ignoreCase = true) }?.address
             ?: BtHub.devices.value.firstOrNull { it.kind == "HEAD" }?.address
+
+    /** Há Galaxy Buds conectados? (pelo nome, sem depender da leitura do canal) */
+    fun budsConnected(): Boolean =
+        BtHub.devices.value.any { it.kind == "HEAD" && it.name.contains("Buds", ignoreCase = true) }
 
     /** Troca o modo de ruído. Atualiza a tela na hora e confirma pelo canal da Samsung. */
     fun setNoise(ctx: Context, mode: Int) {
@@ -146,11 +166,10 @@ object BudsBattery {
             try {
                 val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter ?: return@thread
                 val dev = adapter.getRemoteDevice(addr)
-                val socket = dev.createRfcommSocketToServiceRecord(SPP_NEW)
+                val socket = open(dev)
                 val watchdog = Runnable { try { socket.close() } catch (_: Exception) {} }
                 handler.postDelayed(watchdog, 8000)
                 try {
-                    socket.connect()
                     socket.outputStream.write(frame(NOISE_SET, byteArrayOf(mode.toByte())))
                     socket.outputStream.flush()
                     Thread.sleep(600) // dá tempo de os fones aplicarem antes de soltar o canal
@@ -158,7 +177,9 @@ object BudsBattery {
                     handler.removeCallbacks(watchdog)
                     try { socket.close() } catch (_: Exception) {}
                 }
-            } catch (_: Throwable) {
+                setStatus("Modo de ruído enviado: ${noiseLabel(mode)}")
+            } catch (e: Throwable) {
+                setStatus("Falhou ao trocar o modo de ruído (${e.javaClass.simpleName})")
                 handler.post { Sys.post("INFO", "Não consegui falar com os fones", "Feche o Galaxy Wearable e tente de novo") }
             } finally {
                 synchronized(busy) { busy -= addr }
@@ -203,13 +224,29 @@ object BudsBattery {
         return crc
     }
 
+    /** Abre o canal: primeiro do jeito normal, depois sem criptografia extra (alguns aparelhos exigem). */
+    private fun open(dev: BluetoothDevice): android.bluetooth.BluetoothSocket {
+        try {
+            val s = dev.createRfcommSocketToServiceRecord(SPP_NEW)
+            try {
+                s.connect()
+                return s
+            } catch (e: Exception) {
+                try { s.close() } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+        }
+        val s2 = dev.createInsecureRfcommSocketToServiceRecord(SPP_NEW)
+        s2.connect()
+        return s2
+    }
+
     private fun read(dev: BluetoothDevice): BudsLevels? {
-        val socket = dev.createRfcommSocketToServiceRecord(SPP_NEW)
+        val socket = open(dev)
         // garante que a conexão nunca fique presa
         val watchdog = Runnable { try { socket.close() } catch (_: Exception) {} }
         handler.postDelayed(watchdog, 9000)
         try {
-            socket.connect()
             val input = socket.inputStream
             val buf = ArrayList<Int>()
             val chunk = ByteArray(512)
