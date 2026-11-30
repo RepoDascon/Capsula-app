@@ -44,6 +44,32 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Dono de ciclo de vida para usar Compose fora de uma Activity. */
+/**
+ * Quando a janela muda de tamanho, a borda esquerda muda de lugar e o Android anima esse
+ * "movimento" sozinho (a cápsula deslizava vindo da esquerda depois de fechar). Isto desliga
+ * essa animação automática: no Android 14+ pela API oficial, antes disso pelo ajuste interno.
+ */
+private fun disableMoveAnimation(p: WindowManager.LayoutParams) {
+    if (Build.VERSION.SDK_INT >= 34) {
+        try {
+            p.setCanPlayMoveAnimation(false)
+            return
+        } catch (_: Throwable) {
+        }
+    }
+    try {
+        val cls = WindowManager.LayoutParams::class.java
+        val flag = try {
+            cls.getField("PRIVATE_FLAG_NO_MOVE_ANIMATION").getInt(null)
+        } catch (_: Throwable) {
+            0x40
+        }
+        val field = cls.getField("privateFlags")
+        field.setInt(p, field.getInt(p) or flag)
+    } catch (_: Throwable) {
+    }
+}
+
 internal class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
@@ -119,6 +145,8 @@ class CapsuleService : AccessibilityService() {
         gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         title = "Capsula"
+        windowAnimations = 0
+        disableMoveAnimation(this)
     }
 
     private var firstBattery = true
