@@ -300,6 +300,11 @@ fun SettingsScreen(tick: Int) {
                     SwitchRow("Aviso de carregamento", cfg.showCharging) { v -> Prefs.update { it.copy(showCharging = v) } }
                     SwitchRow("Bateria dos fones ao conectar", cfg.showDevices) { v -> Prefs.update { it.copy(showDevices = v) } }
                     SwitchRow("Aviso de bateria fraca do fone", cfg.lowBatteryAlert) { v -> Prefs.update { it.copy(lowBatteryAlert = v) } }
+                    SwitchRow("Galaxy Buds: bateria de cada fone e do estojo", cfg.budsDetail) { v -> Prefs.update { it.copy(budsDetail = v) } }
+                    if (cfg.budsDetail) Text(
+                        "Lê a bateria pelo canal da Samsung por alguns segundos. Se o Galaxy Wearable reclamar de conexão, desative.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     SwitchRow("Vibrar no toque longo", cfg.haptics) { v -> Prefs.update { it.copy(haptics = v) } }
                     NumSlider("Duração do pop-up (segundos)", cfg.popupSeconds, 2..10) { v -> Prefs.update { it.copy(popupSeconds = v) } }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -308,6 +313,8 @@ fun SettingsScreen(tick: Int) {
                         }) { Text("Testar aviso") }
                         OutlinedButton({ Bus.chargeEvent.value = System.currentTimeMillis() }) { Text("Testar carga") }
                         OutlinedButton({
+                            BudsBattery.levels.value = BudsBattery.levels.value +
+                                ("teste" to BudsLevels(72, 85, 64, 1, 1, System.currentTimeMillis()))
                             BtHub.event.value = BtEvent(System.currentTimeMillis(), BtDevice("teste", "Galaxy Buds FE", 72, "HEAD"), false)
                         }) { Text("Testar fone") }
                         OutlinedButton({ Clock.startTimer(5_000) }) { Text("Testar timer (5 s)") }

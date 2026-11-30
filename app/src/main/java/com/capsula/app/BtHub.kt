@@ -47,6 +47,7 @@ object BtHub {
                         val d = describe(dev, readLevel(dev))
                         upsert(d)
                         if (d.kind == "HEAD") {
+                            BudsBattery.onConnected(ctx, dev)
                             emit(d, low = false)
                             Automations.fire(ctx, Trigger.HEAD_ON)
                         }
@@ -54,6 +55,7 @@ object BtHub {
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     val was = devices.value.firstOrNull { it.address == dev.address }
+                    BudsBattery.onDisconnected(dev.address)
                     devices.value = devices.value.filterNot { it.address == dev.address }
                     if ((was?.kind ?: describe(dev, -1).kind) == "HEAD") Automations.fire(ctx, Trigger.HEAD_OFF)
                 }
@@ -101,7 +103,11 @@ object BtHub {
                 adapter.getProfileProxy(ctx.applicationContext, object : BluetoothProfile.ServiceListener {
                     override fun onServiceConnected(p: Int, proxy: BluetoothProfile) {
                         try {
-                            proxy.connectedDevices.forEach { upsert(describe(it, readLevel(it))) }
+                            proxy.connectedDevices.forEach {
+                                val d = describe(it, readLevel(it))
+                                upsert(d)
+                                if (d.kind == "HEAD") BudsBattery.onConnected(ctx, it)
+                            }
                         } catch (_: SecurityException) {
                         }
                         adapter.closeProfileProxy(p, proxy)

@@ -650,6 +650,8 @@ private fun deviceIcon(kind: String): ImageVector = when (kind) {
 @Composable
 private fun DevicePill(cfg: Config, ev: BtEvent) {
     val d = ev.device
+    val all by BudsBattery.levels.collectAsState()
+    val buds = all[d.address]
     Column(Modifier.width(cfg.expandedWidth.dp).padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
         Spacer(Modifier.height(cfg.height.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -666,8 +668,41 @@ private fun DevicePill(cfg: Config, ev: BtEvent) {
                     color = if (ev.low) levelColor(d.level) else LocalContentColor.current.copy(alpha = 0.75f),
                 )
             }
-            BatteryRing(d.level, 44.dp)
+            if (buds == null) BatteryRing(d.level, 44.dp)
         }
+        // Galaxy Buds: esquerdo, direito e estojo separados
+        AnimatedVisibility(visible = buds != null) {
+            val b = buds ?: return@AnimatedVisibility
+            Row(
+                Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                BudItem("Esquerdo", b.left, b.placeLeft)
+                BudItem("Direito", b.right, b.placeRight)
+                if (b.case >= 0) BudItem("Estojo", b.case, -1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BudItem(label: String, level: Int, place: Int) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        if (level >= 0) BatteryRing(level, 40.dp)
+        else Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Text("—") }
+        Spacer(Modifier.height(4.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium)
+        val where = when (place) {
+            1 -> "no ouvido"
+            2 -> "fora"
+            3 -> "no estojo"
+            else -> null
+        }
+        if (where != null) Text(
+            where,
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalContentColor.current.copy(alpha = 0.6f),
+        )
     }
 }
 
@@ -692,11 +727,20 @@ internal fun BatteryRing(level: Int, size: Dp) {
 
 @Composable
 private fun DeviceRow(d: BtDevice) {
+    val all by BudsBattery.levels.collectAsState()
+    val buds = all[d.address]
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(deviceIcon(d.kind), null, Modifier.size(22.dp))
         Spacer(Modifier.width(10.dp))
         Text(d.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (d.level >= 0) {
+        if (buds != null) {
+            val parts = listOfNotNull(
+                if (buds.left >= 0) "E ${buds.left}%" else null,
+                if (buds.right >= 0) "D ${buds.right}%" else null,
+                if (buds.case >= 0) "Estojo ${buds.case}%" else null,
+            )
+            Text(parts.joinToString("  "), style = MaterialTheme.typography.labelMedium)
+        } else if (d.level >= 0) {
             LinearProgressIndicator(
                 progress = { d.level / 100f },
                 modifier = Modifier.width(56.dp).height(6.dp).clip(RoundedCornerShape(3.dp)),
@@ -951,6 +995,7 @@ private fun ControlsPage(svc: CapsuleService) {
         }
 
         val devices by BtHub.devices.collectAsState()
+        LaunchedEffect(Unit) { BudsBattery.refreshAll(ctx) }
         if (Prefs.config.value.showDevices && devices.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
             devices.forEach { DeviceRow(it) }
