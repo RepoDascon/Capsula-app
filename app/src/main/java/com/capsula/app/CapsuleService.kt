@@ -218,7 +218,7 @@ class CapsuleService : AccessibilityService() {
         val name = { p: String -> AppInfo.load(this, p).second }
         return when {
             c.hideLandscape && landscape -> "celular deitado"
-            c.hideFullscreen && fullscreen -> "tela cheia"
+            c.hideFullscreen && fullscreen && !Bus.expanded.value -> "tela cheia"
             pkg != null && pkg in c.hideApps -> "app na lista (${name(pkg)})"
             pkg != null && c.hideGames && isGame(pkg) -> "jogo (${name(pkg)})"
             else -> null
@@ -261,6 +261,7 @@ class CapsuleService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         // ignora a barra de status, o teclado e o próprio app
         if (pkg == "com.android.systemui" || pkg in imePackages) return
+        if (pkg == packageName && event.className?.toString()?.endsWith("QuickNoteActivity") == true) return
         if (pkg != foreground) {
             val old = foreground
             foreground = pkg
@@ -338,19 +339,18 @@ class CapsuleService : AccessibilityService() {
         return true
     }
 
-    // ---------- modo de digitação (notas) ----------
+    // ---------- nota rápida ----------
 
-    /** Permite teclado na cápsula enquanto a aba de notas está aberta. */
-    fun setTyping(on: Boolean) {
-        val r = root ?: return
-        params.flags = if (on) {
-            (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-        } else {
-            params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+    /** Abre a janelinha de nota rápida (com teclado) por cima do app atual. */
+    fun openQuickNote() {
+        collapse()
+        try {
+            startActivity(
+                Intent(this, QuickNoteActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            )
+        } catch (_: Exception) {
         }
-        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-        if (added) try { wm.updateViewLayout(r, params) } catch (_: Exception) {}
     }
 
     // ---------- iluminação nas bordas ----------
@@ -429,6 +429,7 @@ class CapsuleService : AccessibilityService() {
             Action.CODES -> { Bus.page.value = 3; Bus.expanded.value = true }
             Action.TIMER -> { Bus.page.value = 4; Bus.expanded.value = true }
             Action.STOPWATCH -> Clock.swToggle()
+            Action.QUICK_NOTE -> openQuickNote()
             Action.MEDIA_PLAY_PAUSE -> MediaHub.playPause()
             Action.MEDIA_NEXT -> MediaHub.next()
             Action.MEDIA_PREV -> MediaHub.prev()

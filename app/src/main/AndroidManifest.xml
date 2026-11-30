@@ -39,6 +39,14 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".QuickNoteActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Capsula.Translucent"
+            android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />
+
         <service
             android:name=".CapsuleService"
             android:exported="true"

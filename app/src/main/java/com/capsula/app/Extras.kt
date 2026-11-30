@@ -73,7 +73,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -471,27 +470,17 @@ fun BubbleContent(kind: String, media: MediaInfo?, live: LiveItem?, sizeDp: Int)
 @Composable
 fun NotesPage(svc: CapsuleService, cfg: Config) {
     val ctx = LocalContext.current
-    DisposableEffect(Unit) {
-        svc.setTyping(true)
-        onDispose { svc.setTyping(false) }
-    }
-    var text by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                text, { text = it },
-                Modifier.weight(1f),
-                placeholder = { Text("Escreva uma nota…") },
-                maxLines = 3,
-                shape = RoundedCornerShape(16.dp),
-            )
-            IconButton({
-                if (text.isNotBlank()) {
-                    val t = text.trim()
-                    Prefs.update { it.copy(notes = listOf(t) + it.notes) }
-                    text = ""
-                }
-            }) { Icon(Icons.Filled.Add, "Salvar") }
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+                .clickable { svc.openQuickNote() }
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Add, null)
+            Spacer(Modifier.width(10.dp))
+            Text("Nova nota", fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(8.dp))
         if (cfg.notes.isEmpty()) {
