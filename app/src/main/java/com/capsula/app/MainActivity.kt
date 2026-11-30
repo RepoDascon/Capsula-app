@@ -225,6 +225,21 @@ fun SettingsScreen(tick: Int) {
             }
 
             item {
+                Section("Always On ao carregar") {
+                    SwitchRow("Mostrar ao apagar a tela carregando", cfg.aodCharging) { v -> Prefs.update { it.copy(aodCharging = v) } }
+                    Text(
+                        "Relógio, bateria, próximo alarme e controles da música, estilo StandBy. " +
+                            "Some ao tirar do carregador ou desbloquear. Deslize para cima para desbloquear; " +
+                            "toque duas vezes ou aperte o botão de ligar para apagar.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    SwitchRow("Controles da música", cfg.aodMedia) { v -> Prefs.update { it.copy(aodMedia = v) } }
+                    NumSlider("Brilho (%)", cfg.aodBrightness, 1..40) { v -> Prefs.update { it.copy(aodBrightness = v) } }
+                    OutlinedButton({ AlwaysOn.show(ctx) }) { Text("Ver agora") }
+                }
+            }
+
+            item {
                 Section("Cápsulas extras") {
                     Text(
                         "Até duas cápsulas pequenas ao lado da principal. Ajuste a posição para não cobrir o relógio e os ícones.",

@@ -61,8 +61,13 @@ object Sys {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF -> updateLocked(ctx)
+                Intent.ACTION_SCREEN_ON -> updateLocked(ctx)
+                Intent.ACTION_SCREEN_OFF -> {
+                    updateLocked(ctx)
+                    AlwaysOn.onScreenOff(ctx)
+                }
                 Intent.ACTION_USER_PRESENT -> {
+                    AlwaysOn.onUnlocked()
                     locked.value = false
                     unlockEvent.value = System.currentTimeMillis()
                 }

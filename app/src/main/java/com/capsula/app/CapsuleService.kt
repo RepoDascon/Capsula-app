@@ -195,6 +195,7 @@ class CapsuleService : AccessibilityService() {
             }
             if (!firstBattery) {
                 if (plugged && !old.charging) {
+                    AlwaysOn.onPlugged()
                     Bus.chargeEvent.value = System.currentTimeMillis()
                     Automations.fire(c, Trigger.CHARGE_ON)
                 }
@@ -266,6 +267,8 @@ class CapsuleService : AccessibilityService() {
         }
 
         scope.launch { Prefs.config.collect { applyExtras(it) } }
+        // esconde a cápsula enquanto o Always On estiver aberto
+        scope.launch { AlwaysOn.active.collect { env.value++ } }
 
         scope.launch {
             combine(Prefs.config, env, Clock.ringing) { c, _, ringing -> c to ringing }
@@ -287,6 +290,7 @@ class CapsuleService : AccessibilityService() {
         val pkg = foreground
         val name = { p: String -> AppInfo.load(this, p).second }
         return when {
+            AlwaysOn.active.value -> "Always On aberto"
             c.hideLandscape && landscape -> "celular deitado"
             c.hideFullscreen && fullscreen && !Bus.expanded.value -> "tela cheia"
             pkg != null && pkg in c.hideApps -> "app na lista (${name(pkg)})"

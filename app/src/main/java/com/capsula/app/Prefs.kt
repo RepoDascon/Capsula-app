@@ -107,6 +107,10 @@ data class Config(
     val extra1X: Int = -120,
     val extra2: String = "NONE",
     val extra2X: Int = 120,
+    // Always On ao carregar
+    val aodCharging: Boolean = false,
+    val aodBrightness: Int = 8,
+    val aodMedia: Boolean = true,
     // visual
     val edgeLighting: Boolean = false,
     val idleDecor: String = "NONE",     // NONE, EYES
@@ -199,6 +203,9 @@ object Prefs {
         put("showConnections", c.showConnections)
         put("showSpeed", c.showSpeed)
         put("edgeLighting", c.edgeLighting)
+        put("aodCharging", c.aodCharging)
+        put("aodBrightness", c.aodBrightness)
+        put("aodMedia", c.aodMedia)
         put("extra1", c.extra1)
         put("extra1X", c.extra1X)
         put("extra2", c.extra2)
@@ -277,6 +284,9 @@ object Prefs {
             showConnections = o.optBoolean("showConnections", d.showConnections),
             showSpeed = o.optBoolean("showSpeed", d.showSpeed),
             edgeLighting = o.optBoolean("edgeLighting", d.edgeLighting),
+            aodCharging = o.optBoolean("aodCharging", d.aodCharging),
+            aodBrightness = o.optInt("aodBrightness", d.aodBrightness),
+            aodMedia = o.optBoolean("aodMedia", d.aodMedia),
             extra1 = o.optString("extra1", d.extra1),
             extra1X = o.optInt("extra1X", d.extra1X),
             extra2 = o.optString("extra2", d.extra2),
