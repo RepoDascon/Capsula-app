@@ -70,6 +70,14 @@ data class Config(
     val doubleApp: String = "",
     val longAction: String = Action.FLASHLIGHT.name,
     val longApp: String = "",
+    val swipeLeft: String = Action.MEDIA_NEXT.name,
+    val swipeLeftApp: String = "",
+    val swipeRight: String = Action.MEDIA_PREV.name,
+    val swipeRightApp: String = "",
+    val swipeDown: String = Action.EXPAND.name,
+    val swipeDownApp: String = "",
+    val swipeUp: String = Action.DISMISS.name,
+    val swipeUpApp: String = "",
     val shape: String = "PILL",          // PILL, CIRCLE, ROUNDED
     val border: String = "NONE",         // NONE, YOU, ALBUM, RAINBOW
     val albumColor: Boolean = true,
@@ -151,6 +159,14 @@ object Prefs {
         put("doubleApp", c.doubleApp)
         put("longAction", c.longAction)
         put("longApp", c.longApp)
+        put("swipeLeft", c.swipeLeft)
+        put("swipeLeftApp", c.swipeLeftApp)
+        put("swipeRight", c.swipeRight)
+        put("swipeRightApp", c.swipeRightApp)
+        put("swipeDown", c.swipeDown)
+        put("swipeDownApp", c.swipeDownApp)
+        put("swipeUp", c.swipeUp)
+        put("swipeUpApp", c.swipeUpApp)
         put("shape", c.shape)
         put("border", c.border)
         put("albumColor", c.albumColor)
@@ -217,6 +233,14 @@ object Prefs {
             doubleApp = o.optString("doubleApp", d.doubleApp),
             longAction = o.optString("longAction", d.longAction),
             longApp = o.optString("longApp", d.longApp),
+            swipeLeft = o.optString("swipeLeft", d.swipeLeft),
+            swipeLeftApp = o.optString("swipeLeftApp", d.swipeLeftApp),
+            swipeRight = o.optString("swipeRight", d.swipeRight),
+            swipeRightApp = o.optString("swipeRightApp", d.swipeRightApp),
+            swipeDown = o.optString("swipeDown", d.swipeDown),
+            swipeDownApp = o.optString("swipeDownApp", d.swipeDownApp),
+            swipeUp = o.optString("swipeUp", d.swipeUp),
+            swipeUpApp = o.optString("swipeUpApp", d.swipeUpApp),
             shape = o.optString("shape", d.shape),
             border = o.optString("border", d.border),
             albumColor = o.optBoolean("albumColor", d.albumColor),

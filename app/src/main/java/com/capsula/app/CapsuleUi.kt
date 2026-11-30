@@ -110,6 +110,13 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -179,7 +186,37 @@ fun CapsuleRoot(svc: CapsuleService) {
     }
 
     val popupMs = cfg.popupSeconds * 1000L
-    LaunchedEffect(notif) { notif?.let { if (cfg.showNotifications) show(CapEvent.Notif(it), it.time, popupMs) } }
+    // Fila de notificações: aparecem uma de cada vez, sem que uma apague a outra.
+    val queue = remember { mutableStateListOf<NotifEvent>() }
+    LaunchedEffect(notif) {
+        val n = notif ?: return@LaunchedEffect
+        if (!cfg.showNotifications || System.currentTimeMillis() - n.time > 3000) return@LaunchedEffect
+        // mensagem nova da mesma conversa substitui a que ainda está esperando
+        val i = queue.indexOfFirst { it.pkg == n.pkg && it.title == n.title }
+        if (i > 0) queue[i] = n else queue.add(n)
+        while (queue.size > 12) queue.removeAt(1)
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            snapshotFlow { queue.firstOrNull() }.first { it != null }
+            val n = queue.first()
+            val ev = CapEvent.Notif(n)
+            event = ev
+            val base = Prefs.config.value.popupSeconds * 1000L
+            // com mais avisos esperando, cada um fica um pouco menos
+            val ms = if (queue.size > 1) maxOf(2500L, base * 2 / 3) else base
+            withTimeoutOrNull(ms) { snapshotFlow { event }.first { it != ev } }
+            val cur = event
+            if (cur != null && cur != ev && cur !is CapEvent.Notif) {
+                // outro aviso (bateria, fone…) passou na frente: mostra esta depois
+                snapshotFlow { event }.first { it == null }
+                continue
+            }
+            if (queue.firstOrNull() === n) queue.removeAt(0)
+            if (event == ev) event = null
+            delay(160)
+        }
+    }
     LaunchedEffect(btEvt) { btEvt?.let { if (cfg.showDevices) show(CapEvent.Device(it), it.time, popupMs, 4000) } }
     LaunchedEffect(chargeEvt) { if (chargeEvt != 0L && cfg.showCharging) show(CapEvent.Charging, chargeEvt, 4000) }
     LaunchedEffect(infoEvt) { infoEvt?.let { show(CapEvent.Info(it), it.time, 2500) } }
@@ -356,6 +393,12 @@ fun CapsuleRoot(svc: CapsuleService) {
         0f, 600f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "shift",
     )
 
+    // Arrasto: a cápsula acompanha um pouco o dedo e volta com mola
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    val maxPull = with(density) { 10.dp.toPx() }
+    val pullX by animateFloatAsState((drag.x * 0.25f).coerceIn(-maxPull, maxPull), spring(dampingRatio = 0.5f, stiffness = 600f), label = "pullX")
+    val pullY by animateFloatAsState((drag.y * 0.25f).coerceIn(-maxPull, maxPull), spring(dampingRatio = 0.5f, stiffness = 600f), label = "pullY")
+
     fun openLive(item: LiveItem?) {
         val it = item ?: return
         svc.openIntent(it.intent, it.pkg)
@@ -384,6 +427,48 @@ fun CapsuleRoot(svc: CapsuleService) {
                 shape,
             )
             else -> Modifier
+        }
+
+        fun act(name: String, app: String) {
+            val a = Action.of(name)
+            if (a == Action.DISMISS) event = null else svc.run(a, app)
+        }
+        val swipe = if (expanded) Modifier else Modifier.pointerInput(cfg, event, kind) {
+            val threshold = 36.dp.toPx()
+            detectDragGestures(
+                onDragStart = { drag = Offset.Zero },
+                onDragCancel = { drag = Offset.Zero },
+                onDragEnd = {
+                    val d = drag
+                    drag = Offset.Zero
+                    val ev = event
+                    val horizontal = abs(d.x) > abs(d.y)
+                    val done = when {
+                        horizontal && abs(d.x) > threshold -> {
+                            if (ev is CapEvent.Notif) {
+                                // deslizar para o lado num aviso limpa a fila inteira
+                                queue.clear()
+                                event = null
+                            } else if (d.x < 0) act(cfg.swipeLeft, cfg.swipeLeftApp)
+                            else act(cfg.swipeRight, cfg.swipeRightApp)
+                            true
+                        }
+                        !horizontal && d.y < -threshold -> {
+                            if (ev != null) event = null else act(cfg.swipeUp, cfg.swipeUpApp)
+                            true
+                        }
+                        !horizontal && d.y > threshold -> {
+                            act(cfg.swipeDown, cfg.swipeDownApp)
+                            true
+                        }
+                        else -> false
+                    }
+                    if (done && cfg.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+            ) { change, amount ->
+                change.consume()
+                drag += amount
+            }
         }
 
         val gestures = if (expanded) {
@@ -420,10 +505,15 @@ fun CapsuleRoot(svc: CapsuleService) {
             CompositionLocalProvider(LocalContentColor provides fg) {
                 Box(
                     Modifier
+                        .graphicsLayer {
+                            translationX = pullX
+                            translationY = pullY
+                        }
                         .size(w.value, h.value)
                         .clip(shape)
                         .background(bg)
                         .then(borderMod)
+                        .then(swipe)
                         .then(gestures)
                 ) {
                     AnimatedContent(
@@ -449,7 +539,7 @@ fun CapsuleRoot(svc: CapsuleService) {
                         ) {
                             when (k) {
                                 Kind.PANEL -> ExpandedPanel(svc, cfg, media)
-                                Kind.NOTIF -> lastNotif?.let { NotifPill(cfg, it, cfg.privacyLock && locked) }
+                                Kind.NOTIF -> lastNotif?.let { NotifPill(cfg, it, cfg.privacyLock && locked, queue.size - 1) }
                                 Kind.CHARGE -> ChargeCard(cfg)
                                 Kind.DEVICE -> lastDevice?.let { DevicePill(cfg, it) }
                                 Kind.INFO -> lastInfo?.let { InfoPill(cfg, it) }
@@ -609,7 +699,7 @@ private fun MediaPill(cfg: Config, m: MediaInfo) {
 }
 
 @Composable
-private fun NotifPill(cfg: Config, n: NotifEvent, private: Boolean = false) {
+private fun NotifPill(cfg: Config, n: NotifEvent, private: Boolean = false, more: Int = 0) {
     val ctx = LocalContext.current
     val appName = remember(n.pkg) { AppInfo.load(ctx, n.pkg).second }
     val title = if (private) appName else n.title
@@ -622,7 +712,23 @@ private fun NotifPill(cfg: Config, n: NotifEvent, private: Boolean = false) {
             else Icon(Icons.Filled.Notifications, null, Modifier.size(40.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title, Modifier.weight(1f, fill = false),
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    if (more > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "+$more",
+                            Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 7.dp, vertical = 1.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
                 if (body.isNotBlank()) Text(
                     body,
                     style = MaterialTheme.typography.bodySmall,

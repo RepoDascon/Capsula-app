@@ -36,6 +36,7 @@ enum class Action(val label: String) {
     TIMER("Abrir timer"),
     STOPWATCH("Iniciar/pausar cronômetro"),
     QUICK_NOTE("Nova nota rápida"),
+    DISMISS("Dispensar aviso"),
     OPEN_APP("Abrir um app");
 
     companion object {

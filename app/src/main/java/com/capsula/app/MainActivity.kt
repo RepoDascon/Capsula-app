@@ -70,6 +70,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -147,6 +150,7 @@ fun SettingsScreen(tick: Int) {
     var picker by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var addCode by remember { mutableStateOf(false) }
     var addRule by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     val accOn = remember(tick) { isAccessibilityOn(ctx) }
     val notifOn = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
@@ -290,6 +294,22 @@ fun SettingsScreen(tick: Int) {
                     GestureRow("Toque longo", cfg.longAction, cfg.longApp,
                         onAction = { a -> Prefs.update { it.copy(longAction = a) } },
                         onPickApp = { picker = { p -> Prefs.update { it.copy(longApp = p) } } })
+                    GestureRow("Deslizar para a esquerda", cfg.swipeLeft, cfg.swipeLeftApp,
+                        onAction = { a -> Prefs.update { it.copy(swipeLeft = a) } },
+                        onPickApp = { picker = { p -> Prefs.update { it.copy(swipeLeftApp = p) } } })
+                    GestureRow("Deslizar para a direita", cfg.swipeRight, cfg.swipeRightApp,
+                        onAction = { a -> Prefs.update { it.copy(swipeRight = a) } },
+                        onPickApp = { picker = { p -> Prefs.update { it.copy(swipeRightApp = p) } } })
+                    GestureRow("Deslizar para baixo", cfg.swipeDown, cfg.swipeDownApp,
+                        onAction = { a -> Prefs.update { it.copy(swipeDown = a) } },
+                        onPickApp = { picker = { p -> Prefs.update { it.copy(swipeDownApp = p) } } })
+                    GestureRow("Deslizar para cima", cfg.swipeUp, cfg.swipeUpApp,
+                        onAction = { a -> Prefs.update { it.copy(swipeUp = a) } },
+                        onPickApp = { picker = { p -> Prefs.update { it.copy(swipeUpApp = p) } } })
+                    Text(
+                        "Num aviso: deslizar para cima dispensa; para o lado limpa a fila inteira.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
 
@@ -311,6 +331,14 @@ fun SettingsScreen(tick: Int) {
                         OutlinedButton({
                             Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, "Cápsula", "Este é um aviso de teste", null, null)
                         }) { Text("Testar aviso") }
+                        OutlinedButton({
+                            scope.launch {
+                                listOf("Ana" to "Bom dia!", "Grupo da família" to "Foto nova", "Banco" to "Pix recebido").forEach { (t, m) ->
+                                    Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, t, m, null, null)
+                                    delay(400)
+                                }
+                            }
+                        }) { Text("Testar fila (3 avisos)") }
                         OutlinedButton({ Bus.chargeEvent.value = System.currentTimeMillis() }) { Text("Testar carga") }
                         OutlinedButton({
                             BudsBattery.levels.value = BudsBattery.levels.value +

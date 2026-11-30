@@ -458,6 +458,7 @@ class CapsuleService : AccessibilityService() {
             Action.TIMER -> { Bus.page.value = 4; Bus.expanded.value = true }
             Action.STOPWATCH -> Clock.swToggle()
             Action.QUICK_NOTE -> openQuickNote()
+            Action.DISMISS -> Unit // tratado na própria cápsula
             Action.MEDIA_PLAY_PAUSE -> MediaHub.playPause()
             Action.MEDIA_NEXT -> MediaHub.next()
             Action.MEDIA_PREV -> MediaHub.prev()
