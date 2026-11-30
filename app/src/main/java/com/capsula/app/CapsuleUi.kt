@@ -160,7 +160,7 @@ private sealed interface CapEvent {
 internal val Green = Color(0xFF34C759)
 
 @Composable
-fun CapsuleRoot(svc: CapsuleService) {
+fun CapsuleRoot(svc: CapsuleHost) {
     val ctx = LocalContext.current
     val cfg by Prefs.config.collectAsState()
     val media by MediaHub.info.collectAsState()
@@ -909,7 +909,7 @@ internal fun Bars(modifier: Modifier = Modifier) {
 // ---------- painel expandido ----------
 
 @Composable
-private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
+private fun ExpandedPanel(svc: CapsuleHost, cfg: Config, media: MediaInfo?) {
     val page by Bus.page.collectAsState()
     Column(Modifier.width(cfg.expandedWidth.dp).padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
         Spacer(Modifier.height(cfg.height.dp + 4.dp))
@@ -1060,7 +1060,7 @@ private fun MediaPage(m: MediaInfo?) {
 }
 
 @Composable
-private fun ControlsPage(svc: CapsuleService) {
+private fun ControlsPage(svc: CapsuleHost) {
     val ctx = LocalContext.current
     val torch by Torch.on.collectAsState()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1357,7 +1357,7 @@ private fun TimerPage() {
 }
 
 @Composable
-private fun ShortcutsPage(svc: CapsuleService, cfg: Config) {
+private fun ShortcutsPage(svc: CapsuleHost, cfg: Config) {
     if (cfg.shortcuts.isEmpty()) {
         EmptyText("Adicione atalhos no app Cápsula")
         return

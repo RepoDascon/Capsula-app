@@ -34,6 +34,8 @@ data class Rule(
     val action: String,
     val actionApp: String,
     val enabled: Boolean = true,
+    /** true = modo sobreposição (sem Acessibilidade, compatível com bancos). */
+    val overlayMode: Boolean = false,
 )
 
 val DEFAULT_LIVE_APPS = listOf(
@@ -49,6 +51,8 @@ val DEFAULT_LIVE_APPS = listOf(
 
 data class Config(
     val enabled: Boolean = true,
+    /** true = modo sobreposição (sem Acessibilidade, compatível com bancos). */
+    val overlayMode: Boolean = false,
     val offsetX: Int = 0,
     val offsetY: Int = 8,
     val width: Int = 110,
@@ -148,6 +152,7 @@ object Prefs {
 
     private fun toJson(c: Config): String = JSONObject().apply {
         put("enabled", c.enabled)
+        put("overlayMode", c.overlayMode)
         put("offsetX", c.offsetX)
         put("offsetY", c.offsetY)
         put("width", c.width)
@@ -230,6 +235,7 @@ object Prefs {
         val rl = o.optJSONArray("rules")
         return Config(
             enabled = o.optBoolean("enabled", d.enabled),
+            overlayMode = o.optBoolean("overlayMode", d.overlayMode),
             offsetX = o.optInt("offsetX", d.offsetX),
             offsetY = o.optInt("offsetY", d.offsetY),
             width = o.optInt("width", d.width),

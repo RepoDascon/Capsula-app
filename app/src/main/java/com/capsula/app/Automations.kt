@@ -56,7 +56,7 @@ object Automations {
         try {
             when (RuleAction.of(r.action)) {
                 RuleAction.OPEN_APP -> {
-                    val svc = CapsuleService.instance
+                    val svc = CapsuleHost.instance
                     if (svc != null) svc.launchApp(r.actionApp)
                     else ctx.packageManager.getLaunchIntentForPackage(r.actionApp)?.let {
                         ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

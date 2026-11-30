@@ -476,7 +476,7 @@ fun BubbleContent(kind: String, media: MediaInfo?, live: LiveItem?, sizeDp: Int)
 // ---------- notas ----------
 
 @Composable
-fun NotesPage(svc: CapsuleService, cfg: Config) {
+fun NotesPage(svc: CapsuleHost, cfg: Config) {
     val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth()) {
         Row(

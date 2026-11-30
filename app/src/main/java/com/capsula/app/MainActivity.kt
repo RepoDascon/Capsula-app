@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         tick.intValue++
+        OverlayService.startIfWanted(this)
     }
 }
 
@@ -184,9 +185,59 @@ fun SettingsScreen(tick: Int) {
             item { StatusCard(tick, accOn) }
 
             item {
+                Section("Modo de funcionamento") {
+                    ChipGroup(
+                        "Como a cápsula roda",
+                        listOf("ACC" to "Acessibilidade (completo)", "OVERLAY" to "Sobreposição (bancos)"),
+                        if (cfg.overlayMode) "OVERLAY" else "ACC",
+                    ) { k ->
+                        val overlay = k == "OVERLAY"
+                        Prefs.update { it.copy(overlayMode = overlay) }
+                        if (overlay) {
+                            if (!OverlayService.canDraw(ctx)) {
+                                open(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                            } else {
+                                OverlayService.startIfWanted(ctx)
+                            }
+                        } else {
+                            OverlayService.stop(ctx)
+                        }
+                    }
+                    if (cfg.overlayMode) {
+                        Text(
+                            "Compatível com apps de banco. Sem captura de tela, bloquear, voltar, barra de volume " +
+                                "e sem cápsula na tela de bloqueio. Mantém uma notificação fixa discreta.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        if (accOn) {
+                            Text(
+                                "⚠️ Desligue o Cápsula em Acessibilidade para o modo sobreposição assumir (e o banco liberar).",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            TextButton({ open(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }) { Text("Abrir Acessibilidade") }
+                        }
+                    } else {
+                        Text(
+                            "Todas as funções. Alguns apps de banco bloqueiam enquanto a Acessibilidade está ligada.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+
+            item {
                 Section("Permissões") {
-                    PermRow("Acessibilidade", "Desenha a cápsula e executa as ações", accOn) {
-                        open(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    if (cfg.overlayMode) {
+                        PermRow("Sobrepor a outros apps", "Desenha a cápsula", OverlayService.canDraw(ctx)) {
+                            open(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                        }
+                        PermRow("Acesso ao uso", "Ocultar em apps (ex.: no banco) e automações por app", OverlayService.hasUsageAccess(ctx)) {
+                            open(ctx, Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        }
+                    } else {
+                        PermRow("Acessibilidade", "Desenha a cápsula e executa as ações", accOn) {
+                            open(ctx, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        }
                     }
                     PermRow("Acesso a notificações", "Música tocando e pop-up de avisos", notifOn) {
                         open(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -382,7 +433,7 @@ fun SettingsScreen(tick: Int) {
                         OutlinedButton({ Sys.unlockEvent.value = System.currentTimeMillis() }) { Text("Testar desbloqueio") }
                         OutlinedButton({ Sys.post("DND_ON", "Não perturbe ativado", color = 0xFFBF5AF2) }) { Text("Testar aviso do sistema") }
                         OutlinedButton({
-                            val svc = CapsuleService.instance
+                            val svc = CapsuleHost.instance
                             if (svc == null) Toast.makeText(ctx, "Ative a Acessibilidade primeiro", Toast.LENGTH_SHORT).show()
                             else svc.flashEdge(androidx.compose.ui.graphics.Color(0xFF0A84FF))
                         }) { Text("Testar bordas") }
@@ -566,10 +617,14 @@ private fun StatusCard(tick: Int, accOn: Boolean) {
     var crash by remember(tick) {
         mutableStateOf(ctx.getSharedPreferences("crash", Context.MODE_PRIVATE).getString("last", null))
     }
-    val running = CapsuleService.instance != null
+    val running = CapsuleHost.instance != null
     Section("Status") {
         val (icon, text) = when {
-            !accOn -> "⚠️" to "Desligada: ative a Acessibilidade abaixo."
+            running && reason == null -> "✅" to (if (CapsuleService.instance != null) "Funcionando e visível (modo Acessibilidade)." else "Funcionando e visível (modo sobreposição).")
+            !running && Prefs.config.value.overlayMode && !OverlayService.canDraw(ctx) ->
+                "⚠️" to "Modo sobreposição: permita \"Sobrepor a outros apps\" abaixo."
+            !running && Prefs.config.value.overlayMode -> "⚠️" to "Modo sobreposição parado. Desligue o Cápsula em Acessibilidade ou reabra este app."
+            !accOn -> "⚠️" to "Desligada: ative a Acessibilidade abaixo, ou use o modo sobreposição."
             !running -> "⚠️" to "A Acessibilidade está ligada, mas o serviço não está rodando. Desative e ative de novo."
             reason != null -> "🙈" to "Escondida agora: $reason."
             else -> "✅" to "Funcionando e visível."
