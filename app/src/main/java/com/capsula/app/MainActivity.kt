@@ -235,7 +235,7 @@ fun SettingsScreen(tick: Int) {
                     )
                     SwitchRow("Controles da música", cfg.aodMedia) { v -> Prefs.update { it.copy(aodMedia = v) } }
                     NumSlider("Brilho (%)", cfg.aodBrightness, 1..40) { v -> Prefs.update { it.copy(aodBrightness = v) } }
-                    OutlinedButton({ AlwaysOn.show(ctx) }) { Text("Ver agora") }
+                    OutlinedButton({ AlwaysOn.show(ctx, manual = true) }) { Text("Ver agora") }
                 }
             }
 

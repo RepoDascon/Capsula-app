@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -120,24 +119,31 @@ object AlwaysOn {
         suppressed = false
     }
 
-    fun show(ctx: Context) {
-        // acende a tela (o Android 14+ pede a permissão TURN_SCREEN_ON, já declarada)
-        try {
-            val pm = ctx.getSystemService(PowerManager::class.java)
-            @Suppress("DEPRECATION")
-            pm.newWakeLock(
-                PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                "capsula:alwayson",
-            ).acquire(3000)
-        } catch (_: Exception) {
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastLaunch = 0L
+
+    /**
+     * Abre o Always On. A própria tela dele acende o display direto nela (sem passar pela
+     * tela de bloqueio), e só uma abertura acontece a cada poucos segundos — evita piscadas.
+     * [manual] = aberto pelo botão "Ver agora" (não exige carregador).
+     */
+    fun show(ctx: Context, manual: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!manual && now - lastLaunch < 5000) return
+        lastLaunch = now
+        val app = ctx.applicationContext
+        val launch = {
+            try {
+                app.startActivity(
+                    Intent(app, AlwaysOnActivity::class.java)
+                        .putExtra("manual", manual)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                )
+            } catch (_: Exception) {
+            }
         }
-        try {
-            ctx.startActivity(
-                Intent(ctx, AlwaysOnActivity::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            )
-        } catch (_: Exception) {
-        }
+        // espera o Android terminar de apagar a tela antes de acender de novo
+        if (manual) launch() else handler.postDelayed(launch, 500)
     }
 }
 
@@ -164,6 +170,7 @@ class AlwaysOnActivity : ComponentActivity() {
             val scheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(this) else darkColorScheme()
             MaterialTheme(colorScheme = scheme) {
                 AlwaysOnScreen(
+                    manual = intent.getBooleanExtra("manual", false),
                     onExit = { byUser ->
                         if (byUser) AlwaysOn.dismissByUser()
                         finish()
@@ -193,20 +200,21 @@ class AlwaysOnActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AlwaysOn.active.value = true
-        // fechou o carregador ou desbloqueou enquanto estava aberto
-        if (!Bus.battery.value.charging && Bus.battery.value.level >= 0) finish()
     }
 
     override fun onStop() {
         super.onStop()
         AlwaysOn.onClosed()
-        // ao apagar a tela ou sair, não fica aberto escondido
-        finish()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 }
 
 @Composable
-private fun AlwaysOnScreen(onExit: (byUser: Boolean) -> Unit, onUnlock: () -> Unit, onBrighten: (Boolean) -> Unit) {
+private fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock: () -> Unit, onBrighten: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val cfg by Prefs.config.collectAsState()
     val batt by Bus.battery.collectAsState()
@@ -217,10 +225,12 @@ private fun AlwaysOnScreen(onExit: (byUser: Boolean) -> Unit, onUnlock: () -> Un
 
     // fecha sozinho ao tirar do carregador ou desbloquear
     var wasLocked by remember { mutableStateOf(locked) }
+    var wasCharging by remember { mutableStateOf(batt.charging) }
     LaunchedEffect(batt.charging, locked) {
-        if (batt.level >= 0 && !batt.charging) onExit(false)
+        if (wasCharging && !batt.charging && !manual) onExit(false)
         if (wasLocked && !locked) onExit(false)
         wasLocked = locked
+        wasCharging = batt.charging
     }
 
     // relógio
