@@ -620,6 +620,7 @@ private fun StatusCard(tick: Int, accOn: Boolean) {
     val running = CapsuleHost.instance != null
     Section("Status") {
         val (icon, text) = when {
+            running && reason != null -> "🙈" to "Escondida agora: $reason."
             running && reason == null -> "✅" to (if (CapsuleService.instance != null) "Funcionando e visível (modo Acessibilidade)." else "Funcionando e visível (modo sobreposição).")
             !running && Prefs.config.value.overlayMode && !OverlayService.canDraw(ctx) ->
                 "⚠️" to "Modo sobreposição: permita \"Sobrepor a outros apps\" abaixo."
