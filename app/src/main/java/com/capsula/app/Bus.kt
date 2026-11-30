@@ -67,6 +67,8 @@ object Bus {
     /** true quando a cápsula está escondida automaticamente (tela cheia, jogo, app escolhido). */
     val hidden = MutableStateFlow(false)
     val hideReason = MutableStateFlow<String?>(null)
+    /** Largura ocupada pela cápsula principal agora (dp), para as extras saírem do caminho. */
+    val mainWidth = MutableStateFlow(0f)
     /** false se este aparelho não informa tela cheia para a cápsula. */
     val fullscreenSupported = MutableStateFlow(false)
 }

@@ -230,7 +230,7 @@ fun ChargeCard(cfg: Config) {
         { IconCircle(Icons.Filled.Bolt, Green) },
         "Carregando",
         parts.joinToString(" • ").ifEmpty { "Conectado ao carregador" },
-        trailing = { BatteryRing(b.level, 44.dp) },
+        trailing = { if (b.level >= 0) BatteryRing(b.level, 44.dp) },
     )
 }
 

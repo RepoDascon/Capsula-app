@@ -370,12 +370,14 @@ fun CapsuleRoot(svc: CapsuleService) {
         // A janela cresce UMA vez antes da animação e encolhe UMA vez depois,
         // em vez de ser redimensionada a cada quadro.
         svc.resize(maxOf(w.value, targetW).value + extraW, maxOf(h.value, targetH).value)
+        Bus.mainWidth.value = maxOf(w.value, targetW).value + extraW
         coroutineScope {
             launch { w.animateTo(targetW, SizeSpring) }
             launch { h.animateTo(targetH, SizeSpring) }
             launch { r.animateTo(targetR, SizeSpring) }
         }
         svc.resize(targetW.value + extraW, targetH.value)
+        Bus.mainWidth.value = targetW.value + extraW
     }
 
     val baseScheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else darkColorScheme()
@@ -436,7 +438,7 @@ fun CapsuleRoot(svc: CapsuleService) {
             val a = Action.of(name)
             if (a == Action.DISMISS) event = null else svc.run(a, app)
         }
-        val swipe = if (expanded) Modifier else Modifier.pointerInput(cfg, event, kind) {
+        val swipe = if (expanded) Modifier else Modifier.pointerInput(cfg) {
             val threshold = 36.dp.toPx()
             detectDragGestures(
                 onDragStart = { drag = Offset.Zero },
@@ -477,7 +479,7 @@ fun CapsuleRoot(svc: CapsuleService) {
         val gestures = if (expanded) {
             // toques em áreas vazias do painel não fecham nem atravessam
             Modifier.clickable(panelSource, null) {}
-        } else Modifier.pointerInput(cfg, event, ringing, kind, live) {
+        } else Modifier.pointerInput(cfg, ringing, kind, live) {
             detectTapGestures(
                 onTap = {
                     val ev = event

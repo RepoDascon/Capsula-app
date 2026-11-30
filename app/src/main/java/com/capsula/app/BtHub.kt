@@ -42,12 +42,13 @@ object BtHub {
             val dev = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java) ?: return
             when (intent.action) {
                 BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    // Galaxy Buds: começa a ler esquerdo/direito/estojo já, para chegar junto com o aviso
+                    if (describe(dev, -1).kind == "HEAD") BudsBattery.onConnected(ctx, dev)
                     // a bateria costuma chegar 1–3 s depois da conexão
                     handler.postDelayed({
                         val d = describe(dev, readLevel(dev))
                         upsert(d)
                         if (d.kind == "HEAD") {
-                            BudsBattery.onConnected(ctx, dev)
                             emit(d, low = false)
                             Automations.fire(ctx, Trigger.HEAD_ON)
                         }

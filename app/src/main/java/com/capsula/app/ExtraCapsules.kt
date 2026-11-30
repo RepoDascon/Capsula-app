@@ -82,6 +82,10 @@ fun ExtraCapsule(slot: Int) {
     val nextAlarm by Sys.nextAlarm.collectAsState()
     val speed by Sys.speed.collectAsState()
     val type = ExtraType.of(if (slot == 0) cfg.extra1 else cfg.extra2)
+    val mainW by Bus.mainWidth.collectAsState()
+    // some quando a cápsula principal cresce até onde esta está (avisos largos)
+    val x = if (slot == 0) cfg.extra1X else cfg.extra2X
+    val blocked = kotlin.math.abs(x) - 40 < mainW / 2 + 4
     val minuteTick = ticker(30_000)
 
     val content: ExtraContent? = when (type) {
@@ -146,7 +150,7 @@ fun ExtraCapsule(slot: Int) {
 
     MaterialTheme(colorScheme = scheme) {
         AnimatedVisibility(
-            visible = content != null && cfg.enabled && !hidden && !expanded,
+            visible = content != null && cfg.enabled && !hidden && !expanded && !blocked,
             enter = scaleIn(spring(dampingRatio = 0.6f, stiffness = 500f)) + fadeIn(),
             exit = scaleOut() + fadeOut(),
         ) {

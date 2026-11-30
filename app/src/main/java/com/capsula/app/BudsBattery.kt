@@ -3,6 +3,7 @@ package com.capsula.app
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -47,6 +48,7 @@ object BudsBattery {
     private const val EXT_STATUS = 97
     private const val NOISE_UPDATE = 119
     private const val NOISE_SET = 120
+    private const val MANAGER_INFO = 136
 
     const val NOISE_OFF = 0
     const val NOISE_ANC = 1
@@ -158,10 +160,8 @@ object BudsBattery {
         val app = ctx.applicationContext
         thread(name = "buds-noise") {
             // espera uma leitura em andamento terminar (o canal aceita uma conexão por vez)
-            repeat(20) {
-                if (synchronized(busy) { addr !in busy }) return@repeat
-                Thread.sleep(250)
-            }
+            var tries = 0
+            while (synchronized(busy) { addr in busy } && tries++ < 40) Thread.sleep(250)
             synchronized(busy) { busy += addr }
             try {
                 val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter ?: return@thread
@@ -248,12 +248,22 @@ object BudsBattery {
         handler.postDelayed(watchdog, 9000)
         try {
             val input = socket.inputStream
+            // apresentação do app gerenciador (o Galaxy Wearable envia o mesmo): [1, tipo Samsung, versão do Android]
+            try {
+                socket.outputStream.write(frame(MANAGER_INFO, byteArrayOf(1, 1, Build.VERSION.SDK_INT.coerceAtMost(127).toByte())))
+                socket.outputStream.flush()
+            } catch (_: Exception) {
+            }
             val buf = ArrayList<Int>()
             val chunk = ByteArray(512)
             val until = SystemClock.elapsedRealtime() + 6000
             var best: BudsLevels? = null
             while (SystemClock.elapsedRealtime() < until) {
-                val n = input.read(chunk)
+                val n = try {
+                    input.read(chunk)
+                } catch (_: java.io.IOException) {
+                    -1 // tempo esgotado: conectou, mas os fones não responderam
+                }
                 if (n <= 0) break
                 for (i in 0 until n) buf += chunk[i].toInt() and 0xFF
                 val found = parse(buf)
