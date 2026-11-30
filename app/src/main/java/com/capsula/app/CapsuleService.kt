@@ -1,6 +1,13 @@
 package com.capsula.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.view.KeyEvent
+import android.view.RoundedCorner
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.graphics.Color
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -37,7 +44,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /** Dono de ciclo de vida para usar Compose fora de uma Activity. */
-private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
+internal class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
     private val registry = LifecycleRegistry(this)
     private val saved = SavedStateRegistryController.create(this)
     override val lifecycle: Lifecycle get() = registry
@@ -57,7 +64,7 @@ private class OverlayOwner : LifecycleOwner, SavedStateRegistryOwner {
     }
 }
 
-/** Fecha o painel quando o usuário toca fora da cápsula. */
+/** Fecha o painel quando o usuário toca fora da cápsula ou aperta "voltar" (no modo de digitação). */
 private class TouchFrame(ctx: Context, val onOutside: () -> Unit) : FrameLayout(ctx) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_OUTSIDE) {
@@ -65,6 +72,14 @@ private class TouchFrame(ctx: Context, val onOutside: () -> Unit) : FrameLayout(
             return true
         }
         return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP) onOutside()
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 }
 
@@ -112,9 +127,19 @@ class CapsuleService : AccessibilityService() {
             val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
             val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
             val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
-            val was = Bus.battery.value.charging
-            Bus.battery.value = BatteryInfo(level * 100 / scale, plugged)
-            if (!firstBattery && plugged && !was) Bus.chargeEvent.value = System.currentTimeMillis()
+            val old = Bus.battery.value
+            val pct = level * 100 / scale
+            Bus.battery.value = BatteryInfo(pct, plugged)
+            if (!firstBattery) {
+                if (plugged && !old.charging) {
+                    Bus.chargeEvent.value = System.currentTimeMillis()
+                    Automations.fire(c, Trigger.CHARGE_ON)
+                }
+                if (!plugged && old.charging) Automations.fire(c, Trigger.CHARGE_OFF)
+                if (plugged && pct >= 100 && old.level in 0..99 && Prefs.config.value.fullChargeAlert) {
+                    Sys.post("FULL", "Bateria cheia", "Pode desconectar o carregador", 0xFF32D74B)
+                }
+            }
             firstBattery = false
         }
     }
@@ -128,6 +153,7 @@ class CapsuleService : AccessibilityService() {
         MediaHub.attach(this)
         BtHub.start(this)
         Clock.init(this)
+        Sys.start(this)
         imePackages = try {
             getSystemService(InputMethodManager::class.java).enabledInputMethodList.map { it.packageName }.toSet()
         } catch (_: Exception) {
@@ -157,6 +183,19 @@ class CapsuleService : AccessibilityService() {
         root = frame
         val c = Prefs.config.value
         resize(c.width.toFloat(), c.height.toFloat())
+
+        // Iluminação nas bordas quando chega notificação
+        scope.launch {
+            Bus.notif.collect { n ->
+                if (n != null && Prefs.config.value.edgeLighting && !Bus.hidden.value &&
+                    System.currentTimeMillis() - n.time < 3000
+                ) flashEdge(albumColor(n.icon) ?: Color(0xFF0A84FF))
+            }
+        }
+        // Ativa/desativa a captura das teclas de volume conforme a opção
+        scope.launch {
+            Prefs.config.collect { c -> setKeyFilter(c.volumeHud) }
+        }
 
         scope.launch {
             combine(Prefs.config, env, Clock.ringing) { c, _, ringing -> c to ringing }
@@ -223,8 +262,11 @@ class CapsuleService : AccessibilityService() {
         // ignora a barra de status, o teclado e o próprio app
         if (pkg == "com.android.systemui" || pkg in imePackages) return
         if (pkg != foreground) {
+            val old = foreground
             foreground = pkg
             env.value++
+            if (old != null) Automations.fire(this, Trigger.APP_CLOSE, old)
+            Automations.fire(this, Trigger.APP_OPEN, pkg)
         }
     }
     override fun onInterrupt() {}
@@ -233,6 +275,8 @@ class CapsuleService : AccessibilityService() {
         instance = null
         scope.cancel()
         BtHub.stop(this)
+        Sys.stop(this)
+        removeEdge()
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         if (added) try { wm.removeView(root) } catch (_: Exception) {}
         added = false
@@ -252,6 +296,120 @@ class CapsuleService : AccessibilityService() {
         params.width = w
         params.height = h
         if (added) try { wm.updateViewLayout(root, params) } catch (_: Exception) {}
+    }
+
+    // ---------- barra de volume na cápsula ----------
+
+    private fun setKeyFilter(on: Boolean) {
+        try {
+            val info = serviceInfo ?: return
+            val want = if (on) info.flags or AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+            else info.flags and AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS.inv()
+            if (want != info.flags) {
+                info.flags = want
+                serviceInfo = info
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val c = Prefs.config.value
+        if (!c.volumeHud || Bus.hidden.value) return false
+        val up = event.keyCode == KeyEvent.KEYCODE_VOLUME_UP
+        if (!up && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        val am = getSystemService(AudioManager::class.java)
+        // em ligação ou tocando, deixa o Android cuidar do volume
+        if (am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION ||
+            am.mode == AudioManager.MODE_RINGTONE
+        ) return false
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            val stream = if (am.isMusicActive) AudioManager.STREAM_MUSIC else AudioManager.STREAM_RING
+            val flags = if (stream == AudioManager.STREAM_RING) AudioManager.FLAG_ALLOW_RINGER_MODES else 0
+            try {
+                am.adjustStreamVolume(stream, if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, flags)
+            } catch (_: Exception) {
+            }
+            Sys.volume.value = VolumeEvent(
+                System.currentTimeMillis(), stream,
+                am.getStreamVolume(stream), am.getStreamMaxVolume(stream), am.ringerMode,
+            )
+        }
+        return true
+    }
+
+    // ---------- modo de digitação (notas) ----------
+
+    /** Permite teclado na cápsula enquanto a aba de notas está aberta. */
+    fun setTyping(on: Boolean) {
+        val r = root ?: return
+        params.flags = if (on) {
+            (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()) or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        } else {
+            params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        }
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        if (added) try { wm.updateViewLayout(r, params) } catch (_: Exception) {}
+    }
+
+    // ---------- iluminação nas bordas ----------
+
+    private var edgeRoot: FrameLayout? = null
+    private val edgeState = mutableStateOf<Pair<Color, Long>?>(null)
+
+    private fun cornerRadiusDp(): Float {
+        val d = resources.displayMetrics.density
+        return try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val rc = wm.currentWindowMetrics.windowInsets.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT)
+                if (rc != null && rc.radius > 0) rc.radius / d else 40f
+            } else 40f
+        } catch (_: Exception) {
+            40f
+        }
+    }
+
+    fun flashEdge(color: Color) {
+        if (edgeRoot == null) {
+            val frame = FrameLayout(this)
+            frame.setViewTreeLifecycleOwner(owner)
+            frame.setViewTreeSavedStateRegistryOwner(owner)
+            val radius = cornerRadiusDp()
+            frame.addView(ComposeView(this).apply {
+                setContent {
+                    val st = edgeState.value
+                    if (st != null) EdgeGlow(st.first, radius, st.second) { removeEdge() }
+                }
+            })
+            val p = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                title = "CapsulaEdge"
+            }
+            try {
+                wm.addView(frame, p)
+                edgeRoot = frame
+            } catch (_: Exception) {
+                return
+            }
+        }
+        edgeState.value = color to System.currentTimeMillis()
+    }
+
+    private fun removeEdge() {
+        val r = edgeRoot ?: return
+        edgeRoot = null
+        edgeState.value = null
+        try { wm.removeView(r) } catch (_: Exception) {}
     }
 
     private fun collapse() { Bus.expanded.value = false }
@@ -294,6 +452,12 @@ class CapsuleService : AccessibilityService() {
             startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (_: Exception) {
         }
+    }
+
+    fun openIntent(pi: android.app.PendingIntent?, pkg: String) {
+        collapse()
+        if (pi != null && sendPendingIntent(this, pi)) return
+        launchApp(pkg)
     }
 
     fun openNotif(n: NotifEvent) {

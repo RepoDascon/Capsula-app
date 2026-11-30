@@ -46,11 +46,16 @@ object BtHub {
                     handler.postDelayed({
                         val d = describe(dev, readLevel(dev))
                         upsert(d)
-                        if (d.kind == "HEAD") emit(d, low = false)
+                        if (d.kind == "HEAD") {
+                            emit(d, low = false)
+                            Automations.fire(ctx, Trigger.HEAD_ON)
+                        }
                     }, 2500)
                 }
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val was = devices.value.firstOrNull { it.address == dev.address }
                     devices.value = devices.value.filterNot { it.address == dev.address }
+                    if ((was?.kind ?: describe(dev, -1).kind) == "HEAD") Automations.fire(ctx, Trigger.HEAD_OFF)
                 }
                 ACTION_BATTERY -> {
                     val level = intent.getIntExtra(EXTRA_BATTERY, -1)

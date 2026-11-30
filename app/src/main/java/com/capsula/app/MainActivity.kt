@@ -146,6 +146,7 @@ fun SettingsScreen(tick: Int) {
     val cfg by Prefs.config.collectAsState()
     var picker by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var addCode by remember { mutableStateOf(false) }
+    var addRule by remember { mutableStateOf(false) }
 
     val accOn = remember(tick) { isAccessibilityOn(ctx) }
     val notifOn = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
@@ -236,6 +237,12 @@ fun SettingsScreen(tick: Int) {
                         listOf("NONE" to "Nenhuma", "YOU" to "Material You", "ALBUM" to "Cor do álbum", "RAINBOW" to "Arco-íris"),
                         cfg.border,
                     ) { k -> Prefs.update { it.copy(border = k) } }
+                    ChipGroup(
+                        "Cápsula parada",
+                        listOf("NONE" to "Lisa", "EYES" to "Olhos animados"),
+                        cfg.idleDecor,
+                    ) { k -> Prefs.update { it.copy(idleDecor = k) } }
+                    SwitchRow("Iluminação nas bordas ao chegar notificação", cfg.edgeLighting) { v -> Prefs.update { it.copy(edgeLighting = v) } }
                     SwitchRow("Cor acompanha a capa do álbum", cfg.albumColor) { v -> Prefs.update { it.copy(albumColor = v) } }
                     SwitchRow("Barras reagem ao som", cfg.realVisualizer && micOn) { v ->
                         if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -304,6 +311,109 @@ fun SettingsScreen(tick: Int) {
                             BtHub.event.value = BtEvent(System.currentTimeMillis(), BtDevice("teste", "Galaxy Buds FE", 72, "HEAD"), false)
                         }) { Text("Testar fone") }
                         OutlinedButton({ Clock.startTimer(5_000) }) { Text("Testar timer (5 s)") }
+                        OutlinedButton({ Sys.unlockEvent.value = System.currentTimeMillis() }) { Text("Testar desbloqueio") }
+                        OutlinedButton({ Sys.post("DND_ON", "Não perturbe ativado", color = 0xFFBF5AF2) }) { Text("Testar aviso do sistema") }
+                        OutlinedButton({
+                            val svc = CapsuleService.instance
+                            if (svc == null) Toast.makeText(ctx, "Ative a Acessibilidade primeiro", Toast.LENGTH_SHORT).show()
+                            else svc.flashEdge(androidx.compose.ui.graphics.Color(0xFF0A84FF))
+                        }) { Text("Testar bordas") }
+                    }
+                }
+            }
+
+            item {
+                Section("Música") {
+                    SwitchRow("Letra sincronizada na cápsula", cfg.showLyrics) { v -> Prefs.update { it.copy(showLyrics = v) } }
+                    Text(
+                        "As letras vêm do LRCLIB (gratuito). Nem toda música tem letra sincronizada.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    SwitchRow("Barra de volume na cápsula", cfg.volumeHud) { v -> Prefs.update { it.copy(volumeHud = v) } }
+                    Text(
+                        "Substitui a barra de volume do Android pela cápsula. Em ligações o Android continua controlando. " +
+                            "Pode atrapalhar o atalho de captura com botões (ligar + volume). Se não funcionar, desative e ative o Cápsula em Acessibilidade.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            item {
+                Section("Atividades ao vivo") {
+                    SwitchRow("Pedidos, corridas e navegação", cfg.liveEnabled) { v -> Prefs.update { it.copy(liveEnabled = v) } }
+                    SwitchRow("Duas atividades ao mesmo tempo", cfg.split) { v -> Prefs.update { it.copy(split = v) } }
+                    SwitchRow("Próximo alarme à noite", cfg.showNextAlarm) { v -> Prefs.update { it.copy(showNextAlarm = v) } }
+                    Text("Apps acompanhados", style = MaterialTheme.typography.labelLarge)
+                    cfg.liveApps.forEach { pkg ->
+                        val info = remember(pkg) { AppInfo.load(ctx, pkg) }
+                        // mostra só os apps instalados
+                        if (info.first != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Image(info.first!!, null, Modifier.size(32.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(info.second, Modifier.weight(1f))
+                                IconButton({ Prefs.update { it.copy(liveApps = it.liveApps - pkg) } }) {
+                                    Icon(Icons.Filled.Delete, "Remover")
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton({
+                            picker = { p -> Prefs.update { if (p in it.liveApps) it else it.copy(liveApps = it.liveApps + p) } }
+                        }) {
+                            Icon(Icons.Filled.Add, null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Adicionar app")
+                        }
+                        TextButton({ Prefs.update { it.copy(liveApps = DEFAULT_LIVE_APPS) } }) { Text("Restaurar") }
+                    }
+                }
+            }
+
+            item {
+                Section("Avisos do sistema") {
+                    SwitchRow("Cadeado ao bloquear e desbloquear", cfg.showLock) { v -> Prefs.update { it.copy(showLock = v) } }
+                    SwitchRow("Modo silencioso, vibrar e Não perturbe", cfg.showRinger) { v -> Prefs.update { it.copy(showRinger = v) } }
+                    SwitchRow("Aviso de bateria cheia", cfg.fullChargeAlert) { v -> Prefs.update { it.copy(fullChargeAlert = v) } }
+                    SwitchRow("Wi-Fi, VPN, roteador e modo avião", cfg.showConnections) { v -> Prefs.update { it.copy(showConnections = v) } }
+                    SwitchRow("Velocidade da internet durante downloads", cfg.showSpeed) { v -> Prefs.update { it.copy(showSpeed = v) } }
+                }
+            }
+
+            item {
+                Section("Privacidade") {
+                    SwitchRow("Esconder conteúdo das notificações com o celular bloqueado", cfg.privacyLock) { v ->
+                        Prefs.update { it.copy(privacyLock = v) }
+                    }
+                }
+            }
+
+            item {
+                Section("Automações") {
+                    if (cfg.rules.isEmpty()) Text(
+                        "Ex.: ao conectar o fone → abrir o Spotify; ao abrir um jogo → ligar Não perturbe.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    cfg.rules.forEachIndexed { i, rule ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                remember(rule) { Automations.describe(rule, ctx) },
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Switch(checked = rule.enabled, onCheckedChange = { v ->
+                                Prefs.update { c -> c.copy(rules = c.rules.mapIndexed { j, r -> if (j == i) r.copy(enabled = v) else r }) }
+                            })
+                            IconButton({ Prefs.update { c -> c.copy(rules = c.rules.filterIndexed { j, _ -> j != i }) } }) {
+                                Icon(Icons.Filled.Delete, "Remover")
+                            }
+                        }
+                    }
+                    OutlinedButton({ addRule = true }) {
+                        Icon(Icons.Filled.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Nova automação")
                     }
                 }
             }
@@ -364,6 +474,12 @@ fun SettingsScreen(tick: Int) {
 
     picker?.let { cb ->
         AppPickerDialog(onDismiss = { picker = null }, onPick = { cb(it); picker = null })
+    }
+    if (addRule) {
+        AddRuleDialog(onDismiss = { addRule = false }, onAdd = { r ->
+            Prefs.update { it.copy(rules = it.rules + r) }
+            addRule = false
+        })
     }
     if (addCode) {
         AddCodeDialog(onDismiss = { addCode = false }, onAdd = { c ->
@@ -532,6 +648,72 @@ private fun AppPickerDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
             }
         },
     )
+}
+
+@Composable
+private fun AddRuleDialog(onDismiss: () -> Unit, onAdd: (Rule) -> Unit) {
+    val ctx = LocalContext.current
+    var trigger by remember { mutableStateOf(Trigger.HEAD_ON) }
+    var action by remember { mutableStateOf(RuleAction.OPEN_APP) }
+    var tApp by remember { mutableStateOf("") }
+    var aApp by remember { mutableStateOf("") }
+    var pickFor by remember { mutableStateOf(0) } // 1 = gatilho, 2 = ação
+    val ok = (!trigger.needsApp || tApp.isNotBlank()) && (!action.needsApp || aApp.isNotBlank())
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Nova automação") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Quando…", style = MaterialTheme.typography.labelLarge)
+                EnumMenu(trigger.label, Trigger.entries.map { it to it.label }) { trigger = it }
+                if (trigger.needsApp) {
+                    TextButton({ pickFor = 1 }) {
+                        Text(if (tApp.isBlank()) "Escolher app" else "App: ${AppInfo.load(ctx, tApp).second}")
+                    }
+                }
+                Text("Fazer…", style = MaterialTheme.typography.labelLarge)
+                EnumMenu(action.label, RuleAction.entries.map { it to it.label }) { action = it }
+                if (action.needsApp) {
+                    TextButton({ pickFor = 2 }) {
+                        Text(if (aApp.isBlank()) "Escolher app" else "App: ${AppInfo.load(ctx, aApp).second}")
+                    }
+                }
+                if (action == RuleAction.DND_ON || action == RuleAction.DND_OFF || action == RuleAction.RING_SILENT) {
+                    Text(
+                        "Precisa do Acesso a notificações ativo.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ onAdd(Rule(trigger.name, tApp, action.name, aApp)) }, enabled = ok) { Text("Salvar") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancelar") } },
+    )
+    if (pickFor != 0) {
+        AppPickerDialog(onDismiss = { pickFor = 0 }, onPick = {
+            if (pickFor == 1) tApp = it else aApp = it
+            pickFor = 0
+        })
+    }
+}
+
+@Composable
+private fun <T> EnumMenu(current: String, options: List<Pair<T, String>>, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton({ open = true }, Modifier.fillMaxWidth()) { Text(current) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (value, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = {
+                    onPick(value)
+                    open = false
+                })
+            }
+        }
+    }
 }
 
 @Composable

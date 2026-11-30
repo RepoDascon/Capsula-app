@@ -110,6 +110,15 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.runtime.mutableStateMapOf
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -133,9 +142,12 @@ private sealed interface CapEvent {
     data class Notif(val n: NotifEvent) : CapEvent
     data object Charging : CapEvent
     data class Device(val e: BtEvent) : CapEvent
+    data class Info(val e: InfoEvent) : CapEvent
+    data class LivePop(val item: LiveItem) : CapEvent
+    data object Unlock : CapEvent
 }
 
-private val Green = Color(0xFF34C759)
+internal val Green = Color(0xFF34C759)
 
 @Composable
 fun CapsuleRoot(svc: CapsuleService) {
@@ -145,31 +157,43 @@ fun CapsuleRoot(svc: CapsuleService) {
     val notif by Bus.notif.collectAsState()
     val chargeEvt by Bus.chargeEvent.collectAsState()
     val expanded by Bus.expanded.collectAsState()
+    val btEvt by BtHub.event.collectAsState()
+    val infoEvt by Sys.info.collectAsState()
+    val volEvt by Sys.volume.collectAsState()
+    val unlockEvt by Sys.unlockEvent.collectAsState()
+    val locked by Sys.locked.collectAsState()
+    val nextAlarm by Sys.nextAlarm.collectAsState()
+    val speed by Sys.speed.collectAsState()
+    val liveItems by Live.items.collectAsState()
+    val liveUpd by Live.update.collectAsState()
+    val lyrics by Lyrics.lines.collectAsState()
     val haptic = LocalHapticFeedback.current
     var event by remember { mutableStateOf<CapEvent?>(null) }
 
-    LaunchedEffect(notif) {
-        val n = notif ?: return@LaunchedEffect
-        if (!cfg.showNotifications || System.currentTimeMillis() - n.time > 3000) return@LaunchedEffect
-        val e = CapEvent.Notif(n)
-        event = e
-        delay(cfg.popupSeconds * 1000L)
-        if (event == e) event = null
-    }
-    val btEvt by BtHub.event.collectAsState()
-    LaunchedEffect(btEvt) {
-        val b = btEvt ?: return@LaunchedEffect
-        if (!cfg.showDevices || System.currentTimeMillis() - b.time > 4000) return@LaunchedEffect
-        val ev = CapEvent.Device(b)
+    /** Mostra um evento por alguns segundos, se ainda for recente. */
+    suspend fun show(ev: CapEvent, time: Long, ms: Long, maxAge: Long = 3000) {
+        if (System.currentTimeMillis() - time > maxAge) return
         event = ev
-        delay(cfg.popupSeconds * 1000L)
+        delay(ms)
         if (event == ev) event = null
     }
-    LaunchedEffect(chargeEvt) {
-        if (chargeEvt == 0L || !cfg.showCharging || System.currentTimeMillis() - chargeEvt > 3000) return@LaunchedEffect
-        event = CapEvent.Charging
-        delay(3000)
-        if (event == CapEvent.Charging) event = null
+
+    val popupMs = cfg.popupSeconds * 1000L
+    LaunchedEffect(notif) { notif?.let { if (cfg.showNotifications) show(CapEvent.Notif(it), it.time, popupMs) } }
+    LaunchedEffect(btEvt) { btEvt?.let { if (cfg.showDevices) show(CapEvent.Device(it), it.time, popupMs, 4000) } }
+    LaunchedEffect(chargeEvt) { if (chargeEvt != 0L && cfg.showCharging) show(CapEvent.Charging, chargeEvt, 4000) }
+    LaunchedEffect(infoEvt) { infoEvt?.let { show(CapEvent.Info(it), it.time, 2500) } }
+    LaunchedEffect(liveUpd) { liveUpd?.let { if (cfg.liveEnabled) show(CapEvent.LivePop(it), it.time, popupMs) } }
+    LaunchedEffect(unlockEvt) { if (unlockEvt != 0L && cfg.showLock) show(CapEvent.Unlock, unlockEvt, 1300) }
+
+    // Barra de volume: some 1,5 s depois do último toque
+    var volOn by remember { mutableStateOf(false) }
+    LaunchedEffect(volEvt) {
+        val v = volEvt ?: return@LaunchedEffect
+        if (System.currentTimeMillis() - v.time > 1500) return@LaunchedEffect
+        volOn = true
+        delay(1500)
+        volOn = false
     }
 
     // Timer / cronômetro / alarme
@@ -186,10 +210,10 @@ fun CapsuleRoot(svc: CapsuleService) {
     var lastNotif by remember { mutableStateOf<NotifEvent?>(null) }
     var lastMedia by remember { mutableStateOf<MediaInfo?>(null) }
     var lastDevice by remember { mutableStateOf<BtEvent?>(null) }
-    var deviceH by remember { mutableIntStateOf(0) }
-    var notifH by remember { mutableIntStateOf(0) }
-    var panelH by remember { mutableIntStateOf(0) }
-    var alarmH by remember { mutableIntStateOf(0) }
+    var lastInfo by remember { mutableStateOf<InfoEvent?>(null) }
+    var lastLivePop by remember { mutableStateOf<LiveItem?>(null) }
+    var lastVol by remember { mutableStateOf<VolumeEvent?>(null) }
+    val heights = remember { mutableStateMapOf<Kind, Int>() }
     val density = LocalDensity.current
 
     val e = event
@@ -197,20 +221,71 @@ fun CapsuleRoot(svc: CapsuleService) {
     if (e is CapEvent.Notif) lastNotif = e.n
     if (m != null) lastMedia = m
     if (e is CapEvent.Device) lastDevice = e.e
+    if (e is CapEvent.Info) lastInfo = e.e
+    if (e is CapEvent.LivePop) lastLivePop = e.item
+    volEvt?.let { lastVol = it }
+
+    // Linha atual da letra (só muda o estado quando a linha troca)
+    var lyricLine by remember { mutableStateOf<String?>(null) }
+    val playing = m != null && m.playing
+    LaunchedEffect(lyrics, playing, cfg.showLyrics) {
+        val l = lyrics
+        if (l == null || !playing || !cfg.showLyrics) {
+            lyricLine = null
+            return@LaunchedEffect
+        }
+        while (true) {
+            val line = Lyrics.lineAt(l, MediaHub.position())?.text
+            if (line != lyricLine) lyricLine = line
+            delay(250)
+        }
+    }
+
+    // Próximo alarme: só à noite (21h–6h) e se for nas próximas 12 h
+    var showAlarm by remember { mutableStateOf(false) }
+    LaunchedEffect(nextAlarm, cfg.showNextAlarm) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            showAlarm = cfg.showNextAlarm && nextAlarm > now && nextAlarm - now <= 12 * 3_600_000L &&
+                (hour >= 21 || hour < 6)
+            delay(30_000)
+        }
+    }
+
+    // Atividades contínuas (podem aparecer duas ao mesmo tempo)
+    val live = liveItems.lastOrNull()
+    val actives = buildList {
+        if (clockOn) add("CLOCK")
+        if (cfg.liveEnabled && live != null) add("LIVE")
+        if (playing && cfg.showMedia) add("MEDIA")
+    }
 
     val kind = when {
         ringing -> Kind.ALARM
         expanded -> Kind.PANEL
+        volOn -> Kind.VOLUME
         e is CapEvent.Notif -> Kind.NOTIF
         e is CapEvent.Charging -> Kind.CHARGE
         e is CapEvent.Device -> Kind.DEVICE
-        clockOn -> Kind.CLOCK
-        m != null && m.playing && cfg.showMedia -> Kind.MEDIA
+        e is CapEvent.Info -> Kind.INFO
+        e is CapEvent.LivePop -> Kind.LIVE_POP
+        e is CapEvent.Unlock -> Kind.UNLOCK
+        actives.isNotEmpty() -> when (actives.first()) {
+            "CLOCK" -> Kind.CLOCK
+            "LIVE" -> Kind.LIVE
+            else -> if (lyricLine != null) Kind.LYRICS else Kind.MEDIA
+        }
+        locked && cfg.showLock -> Kind.LOCKED
+        cfg.showSpeed && speed.first > 150_000 -> Kind.SPEED
+        showAlarm -> Kind.NEXT_ALARM
         else -> Kind.IDLE
     }
+    val persistent = kind == Kind.CLOCK || kind == Kind.LIVE || kind == Kind.MEDIA || kind == Kind.LYRICS
+    val second = if (cfg.split && persistent) actives.getOrNull(1) else null
 
     // Visualizador de áudio: só liga enquanto a cápsula de música está visível.
-    val vizOn = kind == Kind.MEDIA && !hidden && cfg.realVisualizer
+    val vizOn = (kind == Kind.MEDIA || kind == Kind.LYRICS) && !hidden && cfg.realVisualizer
     DisposableEffect(vizOn) {
         if (vizOn) AudioViz.start(ctx) else AudioViz.stop()
         onDispose { AudioViz.stop() }
@@ -221,41 +296,46 @@ fun CapsuleRoot(svc: CapsuleService) {
     val ch = cfg.height
     val ew = cfg.expandedWidth
     val idleW = if (cfg.shape == "CIRCLE") ch else cw
+    val card = kind in CardKinds
     val targetW = when (kind) {
         Kind.IDLE -> idleW
         Kind.MEDIA -> cw + ch * 2 + 24
-        Kind.CHARGE -> cw + ch * 2 + 40
         Kind.CLOCK -> cw + ch * 2 + 72
-        Kind.NOTIF, Kind.PANEL, Kind.DEVICE, Kind.ALARM -> ew
+        Kind.VOLUME -> cw + ch * 2 + 100
+        Kind.UNLOCK, Kind.LOCKED -> cw + ch * 2 + 8
+        Kind.LIVE -> cw + ch * 2 + 40
+        Kind.SPEED -> cw + ch * 2 + 90
+        Kind.NEXT_ALARM -> cw + ch * 2 + 72
+        else -> ew
     }.dp
-    val targetH = when (kind) {
-        Kind.NOTIF -> if (notifH > 0) notifH else ch + 72
-        Kind.PANEL -> if (panelH > 0) panelH else 320
-        Kind.DEVICE -> if (deviceH > 0) deviceH else ch + 72
-        Kind.ALARM -> if (alarmH > 0) alarmH else ch + 72
+    val targetH = when {
+        kind == Kind.PANEL -> heights[kind] ?: 320
+        card -> heights[kind] ?: (ch + 64)
         else -> ch
     }.dp
     val rounded = cfg.shape == "ROUNDED"
-    val targetR = when (kind) {
-        Kind.NOTIF, Kind.DEVICE, Kind.ALARM -> if (rounded) 18 else 28
-        Kind.PANEL -> if (rounded) 20 else 32
+    val targetR = when {
+        kind == Kind.PANEL -> if (rounded) 20 else 32
+        card -> if (rounded) 18 else 28
         else -> if (rounded) minOf(ch / 2, 12) else ch / 2
     }.dp
+    val bubble = ch
+    val extraW = if (second != null) (bubble + 8) * 2 else 0
 
     val w = remember { Animatable(targetW, Dp.VectorConverter) }
     val h = remember { Animatable(targetH, Dp.VectorConverter) }
     val r = remember { Animatable(targetR, Dp.VectorConverter) }
 
-    LaunchedEffect(targetW, targetH, targetR) {
+    LaunchedEffect(targetW, targetH, targetR, extraW) {
         // A janela cresce UMA vez antes da animação e encolhe UMA vez depois,
         // em vez de ser redimensionada a cada quadro.
-        svc.resize(maxOf(w.value, targetW).value, maxOf(h.value, targetH).value)
+        svc.resize(maxOf(w.value, targetW).value + extraW, maxOf(h.value, targetH).value)
         coroutineScope {
             launch { w.animateTo(targetW, SizeSpring) }
             launch { h.animateTo(targetH, SizeSpring) }
             launch { r.animateTo(targetR, SizeSpring) }
         }
-        svc.resize(targetW.value, targetH.value)
+        svc.resize(targetW.value + extraW, targetH.value)
     }
 
     val baseScheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else darkColorScheme()
@@ -275,6 +355,11 @@ fun CapsuleRoot(svc: CapsuleService) {
     val rainbowShift by rememberInfiniteTransition(label = "rainbow").animateFloat(
         0f, 600f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "shift",
     )
+
+    fun openLive(item: LiveItem?) {
+        val it = item ?: return
+        svc.openIntent(it.intent, it.pkg)
+    }
 
     MaterialTheme(colorScheme = scheme) {
         val bg = when (cfg.bgStyle) {
@@ -304,24 +389,20 @@ fun CapsuleRoot(svc: CapsuleService) {
         val gestures = if (expanded) {
             // toques em áreas vazias do painel não fecham nem atravessam
             Modifier.clickable(panelSource, null) {}
-        } else Modifier.pointerInput(cfg, event, ringing) {
+        } else Modifier.pointerInput(cfg, event, ringing, kind, live) {
             detectTapGestures(
                 onTap = {
                     val ev = event
-                    if (ringing) {
-                        Clock.stopAlarm()
-                    } else if (ev is CapEvent.Notif) {
-                        event = null
-                        svc.openNotif(ev.n)
-                    } else if (ev is CapEvent.Device) {
-                        event = null
-                        Bus.page.value = 1
-                        Bus.expanded.value = true
-                    } else if (ev == null && clockOn && Action.of(cfg.tapAction) == Action.EXPAND) {
-                        Bus.page.value = 4
-                        Bus.expanded.value = true
-                    } else {
-                        svc.run(Action.of(cfg.tapAction), cfg.tapApp)
+                    val expandAction = Action.of(cfg.tapAction) == Action.EXPAND
+                    when {
+                        ringing -> Clock.stopAlarm()
+                        ev is CapEvent.Notif -> { event = null; svc.openNotif(ev.n) }
+                        ev is CapEvent.Device -> { event = null; Bus.page.value = 1; Bus.expanded.value = true }
+                        ev is CapEvent.LivePop -> { event = null; openLive(ev.item) }
+                        ev is CapEvent.Info -> event = null
+                        kind == Kind.CLOCK && expandAction -> { Bus.page.value = 4; Bus.expanded.value = true }
+                        kind == Kind.LIVE && expandAction -> openLive(live)
+                        else -> svc.run(Action.of(cfg.tapAction), cfg.tapApp)
                     }
                 },
                 onDoubleTap = { svc.run(Action.of(cfg.doubleAction), cfg.doubleApp) },
@@ -361,24 +442,62 @@ fun CapsuleRoot(svc: CapsuleService) {
                             Modifier
                                 .wrapContentSize(Alignment.TopCenter, unbounded = true)
                                 .onSizeChanged {
-                                    val dp = with(density) { it.height.toDp().value.roundToInt() }
-                                    if (k == Kind.PANEL) panelH = dp
-                                    if (k == Kind.NOTIF) notifH = dp
-                                    if (k == Kind.DEVICE) deviceH = dp
-                                    if (k == Kind.ALARM) alarmH = dp
+                                    if (k == Kind.PANEL || k in CardKinds) {
+                                        heights[k] = with(density) { it.height.toDp().value.roundToInt() }
+                                    }
                                 }
                         ) {
                             when (k) {
                                 Kind.PANEL -> ExpandedPanel(svc, cfg, media)
-                                Kind.NOTIF -> lastNotif?.let { NotifPill(cfg, it) }
-                                Kind.CHARGE -> ChargePill(cfg)
+                                Kind.NOTIF -> lastNotif?.let { NotifPill(cfg, it, cfg.privacyLock && locked) }
+                                Kind.CHARGE -> ChargeCard(cfg)
                                 Kind.DEVICE -> lastDevice?.let { DevicePill(cfg, it) }
+                                Kind.INFO -> lastInfo?.let { InfoPill(cfg, it) }
+                                Kind.LIVE_POP -> lastLivePop?.let { LivePopup(cfg, it) }
                                 Kind.MEDIA -> lastMedia?.let { MediaPill(cfg, it) }
+                                Kind.LYRICS -> lastMedia?.let { LyricsPill(cfg, it, lyricLine.orEmpty()) }
                                 Kind.CLOCK -> ClockPill(cfg)
                                 Kind.ALARM -> AlarmPill(cfg)
-                                Kind.IDLE -> Spacer(Modifier.size(idleW.dp, ch.dp))
+                                Kind.VOLUME -> lastVol?.let { VolumePill(cfg, it) }
+                                Kind.UNLOCK -> UnlockPill(cfg)
+                                Kind.LOCKED -> LockedPill(cfg)
+                                Kind.LIVE -> live?.let { LivePill(cfg, it) }
+                                Kind.SPEED -> SpeedPill(cfg)
+                                Kind.NEXT_ALARM -> NextAlarmPill(cfg, nextAlarm)
+                                Kind.IDLE -> if (cfg.idleDecor == "EYES" && cfg.shape != "CIRCLE") {
+                                    IdleEyes(idleW, ch)
+                                } else {
+                                    Spacer(Modifier.size(idleW.dp, ch.dp))
+                                }
                             }
                         }
+                    }
+                }
+                // Bolha da segunda atividade, à direita da cápsula
+                AnimatedVisibility(
+                    visible = second != null,
+                    modifier = Modifier.offset(x = w.value / 2 + 8.dp + bubble.dp / 2),
+                    enter = scaleIn(spring(dampingRatio = 0.6f)) + fadeIn(),
+                    exit = scaleOut() + fadeOut(),
+                ) {
+                    var lastSecond by remember { mutableStateOf("MEDIA") }
+                    second?.let { lastSecond = it }
+                    Box(
+                        Modifier
+                            .size(bubble.dp)
+                            .clip(CircleShape)
+                            .background(bg)
+                            .then(borderMod)
+                            .clickable {
+                                when (lastSecond) {
+                                    "CLOCK" -> { Bus.page.value = 4; Bus.expanded.value = true }
+                                    "MEDIA" -> { Bus.page.value = 0; Bus.expanded.value = true }
+                                    "LIVE" -> openLive(live)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        BubbleContent(lastSecond, lastMedia, live, bubble)
                     }
                 }
             }
@@ -386,11 +505,18 @@ fun CapsuleRoot(svc: CapsuleService) {
     }
 }
 
-private enum class Kind { IDLE, MEDIA, CHARGE, NOTIF, PANEL, DEVICE, CLOCK, ALARM }
+private enum class Kind {
+    IDLE, MEDIA, LYRICS, CHARGE, NOTIF, PANEL, DEVICE, CLOCK, ALARM,
+    VOLUME, INFO, LIVE, LIVE_POP, UNLOCK, LOCKED, SPEED, NEXT_ALARM,
+}
+
+/** Estados que aparecem como card abaixo da câmera (altura medida pelo conteúdo). */
+private val CardKinds = setOf(Kind.NOTIF, Kind.DEVICE, Kind.ALARM, Kind.CHARGE, Kind.INFO, Kind.LIVE_POP, Kind.LYRICS)
 
 private val SizeSpring = spring<Dp>(dampingRatio = 0.8f, stiffness = 420f)
 
-private val Orange = Color(0xFFFF9F0A)
+internal val Orange = Color(0xFFFF9F0A)
+internal val Tomato = Color(0xFFFF6347)
 
 private val Rainbow = listOf(
     Color(0xFFFF453A), Color(0xFFFF9F0A), Color(0xFFFFD60A), Color(0xFF32D74B),
@@ -399,7 +525,7 @@ private val Rainbow = listOf(
 
 /** Recompõe a cada [ms] enquanto estiver na tela (para relógios ao vivo). */
 @Composable
-private fun ticker(ms: Long): Long {
+internal fun ticker(ms: Long): Long {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -414,14 +540,28 @@ private fun ticker(ms: Long): Long {
 private fun ClockPill(cfg: Config) {
     ticker(200)
     val timer = Clock.timerActive()
+    val pomo = Clock.pomoPhase.collectAsState().value
     val paused = timer && !Clock.timerRunning() || (!timer && !Clock.swRunning())
-    val color = if (timer) Orange else MaterialTheme.colorScheme.primary
+    val color = when {
+        pomo == 1 -> Tomato
+        pomo == 2 -> Green
+        timer -> Orange
+        else -> MaterialTheme.colorScheme.primary
+    }
     Row(
         Modifier.height(cfg.height.dp).width((cfg.width + cfg.height * 2 + 72).dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Icon(if (timer) Icons.Filled.HourglassBottom else Icons.Filled.Timer, null, tint = color)
+        Icon(
+            when {
+                pomo == 1 -> Icons.Filled.CenterFocusStrong
+                pomo == 2 -> Icons.Filled.Coffee
+                timer -> Icons.Filled.HourglassBottom
+                else -> Icons.Filled.Timer
+            },
+            null, tint = color,
+        )
         Text(
             if (timer) fmtClock(Clock.timerRemaining()) else fmtClock(Clock.swElapsed()),
             color = color.copy(alpha = if (paused) 0.6f else 1f),
@@ -469,20 +609,11 @@ private fun MediaPill(cfg: Config, m: MediaInfo) {
 }
 
 @Composable
-private fun ChargePill(cfg: Config) {
-    val b by Bus.battery.collectAsState()
-    Row(
-        Modifier.height(cfg.height.dp).width((cfg.width + cfg.height * 2 + 40).dp).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Icon(Icons.Filled.Bolt, "Carregando", tint = Green)
-        Text("${b.level}%", color = Green, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun NotifPill(cfg: Config, n: NotifEvent) {
+private fun NotifPill(cfg: Config, n: NotifEvent, private: Boolean = false) {
+    val ctx = LocalContext.current
+    val appName = remember(n.pkg) { AppInfo.load(ctx, n.pkg).second }
+    val title = if (private) appName else n.title
+    val body = if (private) "Nova notificação" else n.text
     Column(Modifier.width(cfg.expandedWidth.dp).padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
         Spacer(Modifier.height(cfg.height.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -491,9 +622,9 @@ private fun NotifPill(cfg: Config, n: NotifEvent) {
             else Icon(Icons.Filled.Notifications, null, Modifier.size(40.dp))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(n.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (n.text.isNotBlank()) Text(
-                    n.text,
+                Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (body.isNotBlank()) Text(
+                    body,
                     style = MaterialTheme.typography.bodySmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -541,7 +672,7 @@ private fun DevicePill(cfg: Config, ev: BtEvent) {
 }
 
 @Composable
-private fun BatteryRing(level: Int, size: Dp) {
+internal fun BatteryRing(level: Int, size: Dp) {
     Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         if (level < 0) {
             Icon(Icons.Filled.Bluetooth, null)
@@ -580,7 +711,7 @@ private fun DeviceRow(d: BtDevice) {
 }
 
 @Composable
-private fun Art(bmp: Bitmap?, size: Dp, shape: Shape) {
+internal fun Art(bmp: Bitmap?, size: Dp, shape: Shape) {
     val img = remember(bmp) { bmp?.asImageBitmap() }
     if (img != null) {
         Image(img, null, Modifier.size(size).clip(shape), contentScale = ContentScale.Crop)
@@ -595,7 +726,7 @@ private fun Art(bmp: Bitmap?, size: Dp, shape: Shape) {
 }
 
 @Composable
-private fun Bars(modifier: Modifier = Modifier) {
+internal fun Bars(modifier: Modifier = Modifier) {
     val color = MaterialTheme.colorScheme.primary
     val alive by AudioViz.alive.collectAsState()
     val bands by AudioViz.bands.collectAsState()
@@ -634,6 +765,8 @@ private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
                 Triple(Icons.Filled.Timer, "Timer", 4),
                 Triple(Icons.Filled.Apps, "Atalhos", 2),
                 Triple(Icons.Filled.QrCode2, "Códigos", 3),
+                Triple(Icons.Filled.EditNote, "Notas", 5),
+                Triple(Icons.Filled.Calculate, "Calculadora", 6),
             )
             tabs.forEach { (icon, label, i) ->
                 val sel = page == i
@@ -642,7 +775,7 @@ private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
                         .clip(CircleShape)
                         .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
                         .clickable { Bus.page.value = i }
-                        .padding(10.dp)
+                        .padding(8.dp)
                 ) {
                     Icon(icon, label, tint = if (sel) MaterialTheme.colorScheme.onPrimary else LocalContentColor.current)
                 }
@@ -663,6 +796,8 @@ private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
                 1 -> ControlsPage(svc)
                 2 -> ShortcutsPage(svc, cfg)
                 4 -> TimerPage()
+                5 -> NotesPage(svc, cfg)
+                6 -> CalcPage()
                 else -> CodesPage(cfg)
             }
         }
@@ -670,7 +805,7 @@ private fun ExpandedPanel(svc: CapsuleService, cfg: Config, media: MediaInfo?) {
 }
 
 @Composable
-private fun EmptyText(text: String) {
+internal fun EmptyText(text: String) {
     Text(
         text,
         Modifier.fillMaxWidth().padding(vertical = 24.dp),
@@ -807,6 +942,14 @@ private fun ControlsPage(svc: CapsuleService) {
             }
         }
 
+        if (Prefs.config.value.showSpeed) {
+            val sp by Sys.speed.collectAsState()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                Text("↓ ${fmtSpeed(sp.first)}", style = MaterialTheme.typography.labelLarge)
+                Text("↑ ${fmtSpeed(sp.second)}", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+
         val devices by BtHub.devices.collectAsState()
         if (Prefs.config.value.showDevices && devices.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
@@ -850,7 +993,17 @@ private fun TimerPage() {
     val total by Clock.timerTotal.collectAsState()
     val swStart by Clock.swStart.collectAsState()
     val swAcc by Clock.swAcc.collectAsState()
-    var mode by remember { mutableIntStateOf(if (Clock.swActive() && !Clock.timerActive()) 1 else 0) }
+    val pomo by Clock.pomoPhase.collectAsState()
+    val cycle by Clock.pomoCycle.collectAsState()
+    var mode by remember {
+        mutableIntStateOf(
+            when {
+                Clock.pomoPhase.value != 0 -> 2
+                Clock.swActive() && !Clock.timerActive() -> 1
+                else -> 0
+            }
+        )
+    }
     val chipBg = Color.White.copy(alpha = 0.10f)
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -858,7 +1011,7 @@ private fun TimerPage() {
             Modifier.clip(CircleShape).background(chipBg).padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            listOf("Timer", "Cronômetro").forEachIndexed { i, label ->
+            listOf("Timer", "Cronômetro", "Pomodoro").forEachIndexed { i, label ->
                 val sel = mode == i
                 Text(
                     label,
@@ -866,7 +1019,7 @@ private fun TimerPage() {
                         .clip(CircleShape)
                         .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
                         .clickable { mode = i }
-                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     color = if (sel) MaterialTheme.colorScheme.onPrimary else LocalContentColor.current,
                     style = MaterialTheme.typography.labelLarge,
                 )
@@ -875,7 +1028,44 @@ private fun TimerPage() {
         Spacer(Modifier.height(10.dp))
         val big = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
 
-        if (mode == 0) {
+        if (mode == 2) {
+            val active = pomo != 0
+            val running = timerEnd > 0
+            val color = if (pomo == 2) Green else Tomato
+            Text(
+                when (pomo) {
+                    1 -> "Foco • ciclo $cycle"
+                    2 -> "Pausa • ciclo $cycle"
+                    else -> "25 min de foco, 5 de pausa"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = if (active) color else LocalContentColor.current.copy(alpha = 0.7f),
+            )
+            Text(
+                if (active) fmtClock(Clock.timerRemaining()) else "25:00",
+                style = big,
+                color = if (active) color else LocalContentColor.current,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (active) {
+                    IconButton({ Clock.resetTimer() }) { Icon(Icons.Filled.Stop, "Encerrar") }
+                }
+                FilledIconButton(
+                    {
+                        when {
+                            !active -> Clock.startPomodoro()
+                            running -> Clock.pauseTimer()
+                            else -> Clock.startTimer()
+                        }
+                    },
+                    Modifier.size(56.dp),
+                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = color, contentColor = Color.Black),
+                ) {
+                    Icon(if (active && running) Icons.Filled.Pause else Icons.Filled.PlayArrow, null, Modifier.size(30.dp))
+                }
+            }
+        } else if (mode == 0) {
             val active = timerEnd > 0 || timerPaused > 0
             val running = timerEnd > 0
             Row(verticalAlignment = Alignment.CenterVertically) {

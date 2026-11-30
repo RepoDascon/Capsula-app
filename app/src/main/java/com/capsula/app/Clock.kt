@@ -33,6 +33,13 @@ object Clock {
     val timerTotal = MutableStateFlow(5 * 60_000L)
     val ringing = MutableStateFlow(false)
 
+    // Pomodoro: 0 = desligado, 1 = foco, 2 = pausa
+    val pomoPhase = MutableStateFlow(0)
+    val pomoCycle = MutableStateFlow(0)
+    const val FOCUS_MS = 25 * 60_000L
+    const val BREAK_MS = 5 * 60_000L
+    const val LONG_BREAK_MS = 15 * 60_000L
+
     // cronômetro
     val swStart = MutableStateFlow(0L)           // quando começou a contar; 0 = parado
     val swAcc = MutableStateFlow(0L)             // tempo acumulado antes da última pausa
@@ -85,7 +92,42 @@ object Clock {
     fun resetTimer() {
         timerEnd.value = 0
         timerPaused.value = 0
+        pomoPhase.value = 0
+        pomoCycle.value = 0
         cancelSchedule()
+    }
+
+    fun startPomodoro() {
+        resetTimer()
+        pomoPhase.value = 1
+        pomoCycle.value = 1
+        startTimer(FOCUS_MS)
+    }
+
+    /** Fim de uma etapa do Pomodoro: aviso curto e começa a próxima etapa sozinho. */
+    private fun nextPomodoroPhase() {
+        val ctx = app
+        if (pomoPhase.value == 1) {
+            val long = pomoCycle.value % 4 == 0
+            pomoPhase.value = 2
+            Sys.post("POMO_BREAK", if (long) "Pausa longa" else "Hora da pausa", if (long) "15 minutos" else "5 minutos", 0xFF32D74B)
+            startTimer(if (long) LONG_BREAK_MS else BREAK_MS)
+        } else {
+            pomoPhase.value = 1
+            pomoCycle.value += 1
+            Sys.post("POMO_FOCUS", "Volte ao foco", "Ciclo ${pomoCycle.value}", 0xFFFF6347)
+            startTimer(FOCUS_MS)
+        }
+        if (ctx == null) return
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            RingtoneManager.getRingtone(ctx, uri)?.play()
+        } catch (_: Exception) {
+        }
+        try {
+            vibrator(ctx)?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 250, 150, 250), -1))
+        } catch (_: Exception) {
+        }
     }
 
     fun addTime(ms: Long) {
@@ -98,9 +140,14 @@ object Clock {
 
     fun onFinish() {
         if (timerEnd.value == 0L) return
+        if (timerEnd.value - now() > 2000) return // aviso atrasado de um timer anterior
         timerEnd.value = 0
         timerPaused.value = 0
         cancelSchedule()
+        if (pomoPhase.value != 0) {
+            nextPomodoroPhase()
+            return
+        }
         ringing.value = true
         val ctx = app ?: return
         try {

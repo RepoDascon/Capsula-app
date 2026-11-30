@@ -98,6 +98,7 @@ object MediaHub {
             duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION),
             pkg = c.packageName,
         )
+        info.value?.let { Lyrics.request(it.title, it.artist, it.duration) }
     }
 
     fun position(): Long {

@@ -27,6 +27,26 @@ class CapsulaApp : Application() {
 /** Um código salvo pelo usuário. format = "QR" ou "BAR" (Code 128). */
 data class Code(val name: String, val content: String, val format: String)
 
+/** Regra de automação: quando [trigger] acontecer (com [triggerApp] se for de app), faça [action]. */
+data class Rule(
+    val trigger: String,
+    val triggerApp: String,
+    val action: String,
+    val actionApp: String,
+    val enabled: Boolean = true,
+)
+
+val DEFAULT_LIVE_APPS = listOf(
+    "br.com.brainweb.ifood",       // iFood
+    "com.ubercab",                 // Uber
+    "com.ubercab.eats",            // Uber Eats
+    "com.taxis99",                 // 99
+    "com.grability.rappi",         // Rappi
+    "com.mercadolibre",            // Mercado Livre
+    "com.google.android.apps.maps", // Google Maps (navegação)
+    "com.waze",                    // Waze
+)
+
 data class Config(
     val enabled: Boolean = true,
     val offsetX: Int = 0,
@@ -58,6 +78,28 @@ data class Config(
     val hideApps: List<String> = emptyList(),
     val shortcuts: List<String> = emptyList(),
     val codes: List<Code> = emptyList(),
+    // música
+    val showLyrics: Boolean = true,
+    val volumeHud: Boolean = false,
+    // atividades ao vivo
+    val liveEnabled: Boolean = true,
+    val liveApps: List<String> = DEFAULT_LIVE_APPS,
+    val split: Boolean = true,
+    val showNextAlarm: Boolean = true,
+    // avisos do sistema
+    val showLock: Boolean = true,
+    val showRinger: Boolean = true,
+    val fullChargeAlert: Boolean = true,
+    val showConnections: Boolean = true,
+    val showSpeed: Boolean = false,
+    // visual
+    val edgeLighting: Boolean = false,
+    val idleDecor: String = "NONE",     // NONE, EYES
+    // privacidade
+    val privacyLock: Boolean = true,
+    // produtividade
+    val notes: List<String> = emptyList(),
+    val rules: List<Rule> = emptyList(),
 )
 
 object Prefs {
@@ -80,6 +122,10 @@ object Prefs {
         config.value = n
         sp?.edit()?.putString("config", toJson(n))?.apply()
     }
+
+    private fun strings(l: List<String>) = JSONArray(l)
+    private fun strings(a: JSONArray?, def: List<String>) =
+        if (a == null) def else List(a.length()) { a.getString(it) }
 
     private fun toJson(c: Config): String = JSONObject().apply {
         put("enabled", c.enabled)
@@ -109,11 +155,34 @@ object Prefs {
         put("realVisualizer", c.realVisualizer)
         put("hideFullscreen", c.hideFullscreen)
         put("hideGames", c.hideGames)
-        put("hideApps", JSONArray(c.hideApps))
-        put("shortcuts", JSONArray(c.shortcuts))
+        put("hideApps", strings(c.hideApps))
+        put("shortcuts", strings(c.shortcuts))
         put("codes", JSONArray().apply {
             c.codes.forEach {
                 put(JSONObject().put("name", it.name).put("content", it.content).put("format", it.format))
+            }
+        })
+        put("showLyrics", c.showLyrics)
+        put("volumeHud", c.volumeHud)
+        put("liveEnabled", c.liveEnabled)
+        put("liveApps", strings(c.liveApps))
+        put("split", c.split)
+        put("showNextAlarm", c.showNextAlarm)
+        put("showLock", c.showLock)
+        put("showRinger", c.showRinger)
+        put("fullChargeAlert", c.fullChargeAlert)
+        put("showConnections", c.showConnections)
+        put("showSpeed", c.showSpeed)
+        put("edgeLighting", c.edgeLighting)
+        put("idleDecor", c.idleDecor)
+        put("privacyLock", c.privacyLock)
+        put("notes", strings(c.notes))
+        put("rules", JSONArray().apply {
+            c.rules.forEach {
+                put(
+                    JSONObject().put("trigger", it.trigger).put("triggerApp", it.triggerApp)
+                        .put("action", it.action).put("actionApp", it.actionApp).put("enabled", it.enabled)
+                )
             }
         })
     }.toString()
@@ -121,9 +190,8 @@ object Prefs {
     private fun fromJson(s: String): Config {
         val o = JSONObject(s)
         val d = Config()
-        val sc = o.optJSONArray("shortcuts")
         val cd = o.optJSONArray("codes")
-        val ha = o.optJSONArray("hideApps")
+        val rl = o.optJSONArray("rules")
         return Config(
             enabled = o.optBoolean("enabled", d.enabled),
             offsetX = o.optInt("offsetX", d.offsetX),
@@ -152,11 +220,33 @@ object Prefs {
             realVisualizer = o.optBoolean("realVisualizer", d.realVisualizer),
             hideFullscreen = o.optBoolean("hideFullscreen", d.hideFullscreen),
             hideGames = o.optBoolean("hideGames", d.hideGames),
-            hideApps = if (ha == null) emptyList() else List(ha.length()) { ha.getString(it) },
-            shortcuts = if (sc == null) emptyList() else List(sc.length()) { sc.getString(it) },
+            hideApps = strings(o.optJSONArray("hideApps"), d.hideApps),
+            shortcuts = strings(o.optJSONArray("shortcuts"), d.shortcuts),
             codes = if (cd == null) emptyList() else List(cd.length()) {
                 val j = cd.getJSONObject(it)
                 Code(j.optString("name"), j.optString("content"), j.optString("format", "QR"))
+            },
+            showLyrics = o.optBoolean("showLyrics", d.showLyrics),
+            volumeHud = o.optBoolean("volumeHud", d.volumeHud),
+            liveEnabled = o.optBoolean("liveEnabled", d.liveEnabled),
+            liveApps = strings(o.optJSONArray("liveApps"), d.liveApps),
+            split = o.optBoolean("split", d.split),
+            showNextAlarm = o.optBoolean("showNextAlarm", d.showNextAlarm),
+            showLock = o.optBoolean("showLock", d.showLock),
+            showRinger = o.optBoolean("showRinger", d.showRinger),
+            fullChargeAlert = o.optBoolean("fullChargeAlert", d.fullChargeAlert),
+            showConnections = o.optBoolean("showConnections", d.showConnections),
+            showSpeed = o.optBoolean("showSpeed", d.showSpeed),
+            edgeLighting = o.optBoolean("edgeLighting", d.edgeLighting),
+            idleDecor = o.optString("idleDecor", d.idleDecor),
+            privacyLock = o.optBoolean("privacyLock", d.privacyLock),
+            notes = strings(o.optJSONArray("notes"), d.notes),
+            rules = if (rl == null) emptyList() else List(rl.length()) {
+                val j = rl.getJSONObject(it)
+                Rule(
+                    j.optString("trigger"), j.optString("triggerApp"),
+                    j.optString("action"), j.optString("actionApp"), j.optBoolean("enabled", true),
+                )
             },
         )
     }

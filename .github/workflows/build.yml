@@ -23,7 +23,18 @@ jobs:
           gradle-version: 8.11.1
 
       - name: Compilar
-        run: gradle assembleRelease --no-daemon --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          gradle assembleRelease --no-daemon 2>&1 | tee build.log
+
+      - name: Mostrar erros de compilação
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "^e: |error:|What went wrong" -A2 build.log | head -60 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
 
       - name: Renomear APK
         run: cp app/build/outputs/apk/release/app-release.apk Capsula-${{ github.run_number }}.apk
