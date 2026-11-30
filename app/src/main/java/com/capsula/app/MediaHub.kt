@@ -11,7 +11,11 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Botão extra oferecido pelo player (curtir, aleatório, repetir…). */
+data class MediaButton(val action: String, val name: String, val icon: Bitmap?)
 
 data class MediaInfo(
     val title: String,
@@ -20,6 +24,7 @@ data class MediaInfo(
     val playing: Boolean,
     val duration: Long,
     val pkg: String,
+    val buttons: List<MediaButton> = emptyList(),
 )
 
 /** Acompanha o player de mídia ativo (Spotify, YouTube Music, etc.). */
@@ -30,6 +35,22 @@ object MediaHub {
     private var component: ComponentName? = null
     private var current: MediaController? = null
     private val handler = Handler(Looper.getMainLooper())
+    private var appCtx: Context? = null
+    private val iconCache = HashMap<String, Bitmap?>()
+
+    /** Ícone de um botão extra, vindo do próprio app do player. */
+    private fun buttonIcon(pkg: String, resId: Int): Bitmap? {
+        if (resId == 0) return null
+        val key = "$pkg/$resId"
+        return iconCache.getOrPut(key) {
+            try {
+                val res = appCtx?.packageManager?.getResourcesForApplication(pkg) ?: return@getOrPut null
+                res.getDrawable(resId, null)?.toBitmap(72, 72)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
 
     private val sessionsListener = MediaSessionManager.OnActiveSessionsChangedListener { pick(it) }
 
@@ -42,6 +63,7 @@ object MediaHub {
     }
 
     fun attach(ctx: Context) {
+        appCtx = ctx.applicationContext
         handler.post {
             try {
                 val c = ComponentName(ctx, NotifListener::class.java)
@@ -97,6 +119,9 @@ object MediaHub {
             playing = st?.state == PlaybackState.STATE_PLAYING,
             duration = md.getLong(MediaMetadata.METADATA_KEY_DURATION),
             pkg = c.packageName,
+            buttons = st?.customActions.orEmpty().take(4).map {
+                MediaButton(it.action, it.name.toString(), buttonIcon(c.packageName, it.icon))
+            },
         )
         info.value?.let { Lyrics.request(it.title, it.artist, it.duration) }
     }
@@ -114,6 +139,7 @@ object MediaHub {
         else c.transportControls.play()
     }
 
+    fun custom(action: String) { current?.transportControls?.sendCustomAction(action, null) }
     fun next() { current?.transportControls?.skipToNext() }
     fun prev() { current?.transportControls?.skipToPrevious() }
     fun seekTo(ms: Long) { current?.transportControls?.seekTo(ms) }

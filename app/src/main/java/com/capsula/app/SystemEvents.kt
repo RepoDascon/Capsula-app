@@ -201,7 +201,8 @@ object Sys {
             } catch (_: Exception) {
                 false
             }
-            if (cfg.showSpeed && screenOn) {
+            val wantSpeed = cfg.showSpeed || cfg.extra1 == "SPEED" || cfg.extra2 == "SPEED"
+            if (wantSpeed && screenOn) {
                 val rx = TrafficStats.getTotalRxBytes()
                 val tx = TrafficStats.getTotalTxBytes()
                 if (lastRx >= 0 && rx >= lastRx && tx >= lastTx) speed.value = (rx - lastRx) to (tx - lastTx)

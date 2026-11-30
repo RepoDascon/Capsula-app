@@ -150,6 +150,7 @@ class CapsuleService : AccessibilityService() {
     }
 
     private var firstBattery = true
+    private var hotAlerted = false
     private val batteryReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
@@ -157,7 +158,15 @@ class CapsuleService : AccessibilityService() {
             val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             val old = Bus.battery.value
             val pct = level * 100 / scale
-            Bus.battery.value = BatteryInfo(pct, plugged)
+            val temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+            Bus.battery.value = BatteryInfo(pct, plugged, temp)
+            // aviso de bateria quente (uma vez, até esfriar)
+            if (temp >= 42f && !hotAlerted && Prefs.config.value.tempAlert) {
+                hotAlerted = true
+                Sys.post("HOT", "Bateria quente", "%.1f °C — deixe o celular esfriar".format(temp).replace('.', ','), 0xFFFF453A)
+            } else if (temp < 39f) {
+                hotAlerted = false
+            }
             if (!firstBattery) {
                 if (plugged && !old.charging) {
                     Bus.chargeEvent.value = System.currentTimeMillis()
@@ -224,6 +233,8 @@ class CapsuleService : AccessibilityService() {
         scope.launch {
             Prefs.config.collect { c -> setKeyFilter(c.volumeHud) }
         }
+
+        scope.launch { Prefs.config.collect { applyExtras(it) } }
 
         scope.launch {
             combine(Prefs.config, env, Clock.ringing) { c, _, ringing -> c to ringing }
@@ -306,6 +317,7 @@ class CapsuleService : AccessibilityService() {
         BtHub.stop(this)
         Sys.stop(this)
         removeEdge()
+        removeExtras()
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         if (added) try { wm.removeView(root) } catch (_: Exception) {}
         added = false
@@ -378,6 +390,67 @@ class CapsuleService : AccessibilityService() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             )
         } catch (_: Exception) {
+        }
+    }
+
+    // ---------- cápsulas extras ----------
+
+    private val extraRoots = arrayOfNulls<FrameLayout>(2)
+    private val extraParams = Array(2) {
+        WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            title = "CapsulaExtra$it"
+            windowAnimations = 0
+            disableMoveAnimation(this)
+        }
+    }
+
+    /** Cria, posiciona ou remove as cápsulas extras conforme as configurações. */
+    private fun applyExtras(c: Config) {
+        val d = resources.displayMetrics.density
+        listOf(c.extra1 to c.extra1X, c.extra2 to c.extra2X).forEachIndexed { i, (type, x) ->
+            val want = c.enabled && type != "NONE"
+            val root = extraRoots[i]
+            try {
+                if (!want) {
+                    if (root != null) {
+                        wm.removeView(root)
+                        extraRoots[i] = null
+                    }
+                    return@forEachIndexed
+                }
+                val p = extraParams[i]
+                p.x = (x * d).roundToInt()
+                p.y = (c.offsetY * d).roundToInt()
+                if (root == null) {
+                    val frame = FrameLayout(this)
+                    frame.setViewTreeLifecycleOwner(owner)
+                    frame.setViewTreeSavedStateRegistryOwner(owner)
+                    frame.addView(ComposeView(this).apply { setContent { ExtraCapsule(i) } })
+                    wm.addView(frame, p)
+                    extraRoots[i] = frame
+                } else {
+                    wm.updateViewLayout(root, p)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun removeExtras() {
+        extraRoots.forEachIndexed { i, r ->
+            if (r != null) try { wm.removeView(r) } catch (_: Exception) {}
+            extraRoots[i] = null
         }
     }
 
@@ -458,6 +531,7 @@ class CapsuleService : AccessibilityService() {
             Action.TIMER -> { Bus.page.value = 4; Bus.expanded.value = true }
             Action.STOPWATCH -> Clock.swToggle()
             Action.QUICK_NOTE -> openQuickNote()
+            Action.NOISE -> BudsBattery.cycleNoise(this)
             Action.DISMISS -> Unit // tratado na própria cápsula
             Action.MEDIA_PLAY_PAUSE -> MediaHub.playPause()
             Action.MEDIA_NEXT -> MediaHub.next()

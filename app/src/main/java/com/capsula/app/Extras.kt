@@ -54,7 +54,11 @@ import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DoNotDisturbOff
 import androidx.compose.material.icons.filled.DoNotDisturbOn
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.HeadsetOff
+import androidx.compose.material.icons.filled.Hearing
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -152,6 +156,10 @@ fun infoIcon(key: String): ImageVector = when (key) {
     "FULL" -> Icons.Filled.BatteryFull
     "POMO_BREAK" -> Icons.Filled.Coffee
     "POMO_FOCUS" -> Icons.Filled.CenterFocusStrong
+    "HOT" -> Icons.Filled.Thermostat
+    "ANC" -> Icons.Filled.Headphones
+    "AMBIENT" -> Icons.Filled.Hearing
+    "NOISE_OFF" -> Icons.Filled.HeadsetOff
     else -> Icons.Filled.Info
 }
 

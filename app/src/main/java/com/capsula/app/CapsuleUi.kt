@@ -90,6 +90,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -110,6 +111,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshotFlow
@@ -741,7 +744,7 @@ private fun NotifPill(cfg: Config, n: NotifEvent, private: Boolean = false, more
     }
 }
 
-private fun levelColor(level: Int) = when {
+internal fun levelColor(level: Int) = when {
     level <= 10 -> Color(0xFFFF453A)
     level <= 20 -> Color(0xFFFF9F0A)
     else -> Green
@@ -1021,6 +1024,23 @@ private fun MediaPage(m: MediaInfo?) {
         } else {
             Spacer(Modifier.height(8.dp))
         }
+        if (m.buttons.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                m.buttons.forEach { btn ->
+                    IconButton({ MediaHub.custom(btn.action) }) {
+                        val img = remember(btn.icon) { btn.icon?.asImageBitmap() }
+                        if (img != null) {
+                            Image(
+                                img, btn.name, Modifier.size(22.dp),
+                                colorFilter = ColorFilter.tint(LocalContentColor.current),
+                            )
+                        } else {
+                            Text(btn.name.take(2), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.Center,
@@ -1051,6 +1071,46 @@ private fun ControlsPage(svc: CapsuleService) {
             QuickTile(Icons.Filled.Lock, "Bloquear", false) { svc.run(Action.LOCK, "") }
         }
 
+        // Intensidade da lanterna (Android 13+ em aparelhos compatíveis)
+        val maxTorch by Torch.maxLevel.collectAsState()
+        val torchLevel by Torch.level.collectAsState()
+        if (maxTorch > 1 && torch) {
+            SliderRow(Icons.Filled.FlashlightOn, torchLevel.toFloat(), 1f..maxTorch.toFloat()) {
+                Torch.setLevel(ctx, it.roundToInt())
+            }
+        }
+
+        // Controle de ruído dos Galaxy Buds
+        val budsAll by BudsBattery.levels.collectAsState()
+        val buds = BudsBattery.currentAddress()?.let { budsAll[it] }
+        if (buds != null && Prefs.config.value.budsDetail) {
+            Row(
+                Modifier.fillMaxWidth().clip(CircleShape).background(Color.White.copy(alpha = 0.10f)).padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                listOf(
+                    BudsBattery.NOISE_OFF to "Desligado",
+                    BudsBattery.NOISE_AMBIENT to "Ambiente",
+                    BudsBattery.NOISE_ANC to "Cancelar ruído",
+                ).forEach { (mode, label) ->
+                    val sel = buds.noise == mode
+                    Text(
+                        label,
+                        Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
+                            .clickable { BudsBattery.setNoise(ctx, mode) }
+                            .padding(vertical = 7.dp),
+                        textAlign = TextAlign.Center,
+                        color = if (sel) MaterialTheme.colorScheme.onPrimary else LocalContentColor.current,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
         if (Settings.System.canWrite(ctx)) {
             val cr = ctx.contentResolver
             var br by remember {
@@ -1078,6 +1138,23 @@ private fun ControlsPage(svc: CapsuleService) {
                 Icon(Icons.Filled.BrightnessMedium, null)
                 Spacer(Modifier.width(8.dp))
                 Text("Permitir controle de brilho")
+            }
+        }
+
+        // Bateria do celular: nível e temperatura
+        val batt by Bus.battery.collectAsState()
+        if (batt.temp > 0f) {
+            val hot = batt.temp >= 42f
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (batt.charging) Icons.Filled.Bolt else Icons.Filled.BatteryFull, null, Modifier.size(22.dp), tint = levelColor(batt.level))
+                Spacer(Modifier.width(10.dp))
+                Text("${batt.level}%", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                Icon(Icons.Filled.Thermostat, null, Modifier.size(18.dp), tint = if (hot) Color(0xFFFF453A) else LocalContentColor.current)
+                Text(
+                    "%.1f °C".format(batt.temp).replace('.', ','),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (hot) Color(0xFFFF453A) else LocalContentColor.current,
+                )
             }
         }
 

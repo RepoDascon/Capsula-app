@@ -225,6 +225,24 @@ fun SettingsScreen(tick: Int) {
             }
 
             item {
+                Section("Cápsulas extras") {
+                    Text(
+                        "Até duas cápsulas pequenas ao lado da principal. Ajuste a posição para não cobrir o relógio e os ícones.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val types = ExtraType.entries.map { it.name to it.label }
+                    ChipGroup("Cápsula da esquerda", types, cfg.extra1) { k -> Prefs.update { it.copy(extra1 = k) } }
+                    if (cfg.extra1 != "NONE") {
+                        NumSlider("Posição da esquerda", cfg.extra1X, -220..220) { v -> Prefs.update { it.copy(extra1X = v) } }
+                    }
+                    ChipGroup("Cápsula da direita", types, cfg.extra2) { k -> Prefs.update { it.copy(extra2 = k) } }
+                    if (cfg.extra2 != "NONE") {
+                        NumSlider("Posição da direita", cfg.extra2X, -220..220) { v -> Prefs.update { it.copy(extra2X = v) } }
+                    }
+                }
+            }
+
+            item {
                 Section("Aparência") {
                     ChipGroup(
                         "Formato",
@@ -411,6 +429,7 @@ fun SettingsScreen(tick: Int) {
                     SwitchRow("Cadeado ao bloquear e desbloquear", cfg.showLock) { v -> Prefs.update { it.copy(showLock = v) } }
                     SwitchRow("Modo silencioso, vibrar e Não perturbe", cfg.showRinger) { v -> Prefs.update { it.copy(showRinger = v) } }
                     SwitchRow("Aviso de bateria cheia", cfg.fullChargeAlert) { v -> Prefs.update { it.copy(fullChargeAlert = v) } }
+                    SwitchRow("Aviso de bateria quente (acima de 42 °C)", cfg.tempAlert) { v -> Prefs.update { it.copy(tempAlert = v) } }
                     SwitchRow("Wi-Fi, VPN, roteador e modo avião", cfg.showConnections) { v -> Prefs.update { it.copy(showConnections = v) } }
                     SwitchRow("Velocidade da internet durante downloads", cfg.showSpeed) { v -> Prefs.update { it.copy(showSpeed = v) } }
                 }

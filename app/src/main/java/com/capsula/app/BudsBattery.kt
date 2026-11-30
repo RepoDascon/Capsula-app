@@ -21,6 +21,10 @@ import kotlin.concurrent.thread
  * Formato da mensagem: 0xFD | tamanho (2 bytes, little-endian, 10 bits) | id | dados | CRC16 (2) | 0xDD
  * - id 97 (EXTENDED_STATUS_UPDATED): dados[2]=esquerdo, [3]=direito, [6]=posição, [7]=estojo
  * - id 96 (STATUS_UPDATED):          dados[1]=esquerdo, [2]=direito, [5]=posição, [6]=estojo, [7]=carregando
+ * - id 97 também traz, em dados[12], o modo de ruído: 0 desligado, 1 cancelamento, 2 ambiente
+ * - id 119 (NOISE_CONTROLS_UPDATE):  dados[0]=modo de ruído
+ * - id 120 (NOISE_CONTROLS):         enviado pela cápsula para trocar o modo
+ * CRC: CRC16-XMODEM do id + dados, enviado com o byte baixo primeiro.
  */
 data class BudsLevels(
     val left: Int,
@@ -31,6 +35,8 @@ data class BudsLevels(
     val placeLeft: Int,
     val placeRight: Int,
     val time: Long,
+    /** Modo de ruído: 0 desligado, 1 cancelamento, 2 ambiente, -1 desconhecido. */
+    val noise: Int = -1,
 )
 
 object BudsBattery {
@@ -39,6 +45,18 @@ object BudsBattery {
     private const val EOM = 0xDD
     private const val STATUS = 96
     private const val EXT_STATUS = 97
+    private const val NOISE_UPDATE = 119
+    private const val NOISE_SET = 120
+
+    const val NOISE_OFF = 0
+    const val NOISE_ANC = 1
+    const val NOISE_AMBIENT = 2
+
+    fun noiseLabel(mode: Int) = when (mode) {
+        NOISE_ANC -> "Cancelamento de ruído"
+        NOISE_AMBIENT -> "Som ambiente"
+        else -> "Controle de ruído desligado"
+    }
 
     /** Endereço Bluetooth → níveis. */
     val levels = MutableStateFlow<Map<String, BudsLevels>>(emptyMap())
@@ -108,6 +126,83 @@ object BudsBattery {
         }
     }
 
+    /** Endereço dos Galaxy Buds conectados (o primeiro), ou null. */
+    fun currentAddress(): String? =
+        levels.value.keys.firstOrNull { it != "teste" }
+            ?: BtHub.devices.value.firstOrNull { it.kind == "HEAD" }?.address
+
+    /** Troca o modo de ruído. Atualiza a tela na hora e confirma pelo canal da Samsung. */
+    fun setNoise(ctx: Context, mode: Int) {
+        val addr = currentAddress() ?: return
+        levels.value[addr]?.let { levels.value = levels.value + (addr to it.copy(noise = mode)) }
+        val app = ctx.applicationContext
+        thread(name = "buds-noise") {
+            // espera uma leitura em andamento terminar (o canal aceita uma conexão por vez)
+            repeat(20) {
+                if (synchronized(busy) { addr !in busy }) return@repeat
+                Thread.sleep(250)
+            }
+            synchronized(busy) { busy += addr }
+            try {
+                val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter ?: return@thread
+                val dev = adapter.getRemoteDevice(addr)
+                val socket = dev.createRfcommSocketToServiceRecord(SPP_NEW)
+                val watchdog = Runnable { try { socket.close() } catch (_: Exception) {} }
+                handler.postDelayed(watchdog, 8000)
+                try {
+                    socket.connect()
+                    socket.outputStream.write(frame(NOISE_SET, byteArrayOf(mode.toByte())))
+                    socket.outputStream.flush()
+                    Thread.sleep(600) // dá tempo de os fones aplicarem antes de soltar o canal
+                } finally {
+                    handler.removeCallbacks(watchdog)
+                    try { socket.close() } catch (_: Exception) {}
+                }
+            } catch (_: Throwable) {
+                handler.post { Sys.post("INFO", "Não consegui falar com os fones", "Feche o Galaxy Wearable e tente de novo") }
+            } finally {
+                synchronized(busy) { busy -= addr }
+            }
+        }
+    }
+
+    /** Próximo modo do ciclo: desligado → cancelamento → ambiente → desligado. */
+    fun cycleNoise(ctx: Context) {
+        val addr = currentAddress() ?: run {
+            Sys.post("INFO", "Galaxy Buds não conectados")
+            return
+        }
+        val cur = levels.value[addr]?.noise ?: -1
+        val next = when (cur) {
+            NOISE_OFF -> NOISE_ANC
+            NOISE_ANC -> NOISE_AMBIENT
+            else -> NOISE_OFF
+        }
+        setNoise(ctx, next)
+        Sys.post(if (next == NOISE_OFF) "NOISE_OFF" else if (next == NOISE_ANC) "ANC" else "AMBIENT", noiseLabel(next))
+    }
+
+    fun frame(id: Int, payload: ByteArray): ByteArray {
+        val size = payload.size + 3 // id + dados + CRC
+        val body = byteArrayOf(id.toByte()) + payload
+        val crc = crc16(body)
+        return byteArrayOf(SOM.toByte(), (size and 0xFF).toByte(), ((size shr 8) and 0x03).toByte()) +
+            body + byteArrayOf((crc and 0xFF).toByte(), ((crc shr 8) and 0xFF).toByte(), EOM.toByte())
+    }
+
+    /** CRC16-XMODEM (polinômio 0x1021, início 0). */
+    fun crc16(data: ByteArray): Int {
+        var crc = 0
+        for (b in data) {
+            crc = crc xor ((b.toInt() and 0xFF) shl 8)
+            repeat(8) {
+                crc = if (crc and 0x8000 != 0) (crc shl 1) xor 0x1021 else crc shl 1
+                crc = crc and 0xFFFF
+            }
+        }
+        return crc
+    }
+
     private fun read(dev: BluetoothDevice): BudsLevels? {
         val socket = dev.createRfcommSocketToServiceRecord(SPP_NEW)
         // garante que a conexão nunca fique presa
@@ -153,8 +248,16 @@ object BudsBattery {
             val payload = buf.subList(i + 4, i + 4 + size - 3).toList()
             val lv = when {
                 id == EXT_STATUS && payload.size >= 8 -> levelsOf(payload[2], payload[3], payload[6], payload[7])
+                    ?.copy(noise = if (payload.size >= 13 && payload[12] in 0..3) payload[12] else -1)
                 id == STATUS && payload.size >= 7 -> levelsOf(payload[1], payload[2], payload[5], payload[6])
                 else -> null
+            }
+            if (id == NOISE_UPDATE && payload.isNotEmpty()) {
+                val mode = payload[0]
+                handler.post {
+                    val m = levels.value.mapValues { (_, v) -> v.copy(noise = mode) }
+                    levels.value = m
+                }
             }
             i += total
             if (lv != null) {

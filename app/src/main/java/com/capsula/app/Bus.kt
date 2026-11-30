@@ -35,6 +35,7 @@ enum class Action(val label: String) {
     CODES("Mostrar códigos"),
     TIMER("Abrir timer"),
     STOPWATCH("Iniciar/pausar cronômetro"),
+    NOISE("Alternar controle de ruído (Buds)"),
     QUICK_NOTE("Nova nota rápida"),
     DISMISS("Dispensar aviso"),
     OPEN_APP("Abrir um app");
@@ -53,7 +54,7 @@ data class NotifEvent(
     val intent: PendingIntent?,
 )
 
-data class BatteryInfo(val level: Int, val charging: Boolean)
+data class BatteryInfo(val level: Int, val charging: Boolean, val temp: Float = 0f)
 
 /** Estado compartilhado entre o serviço, a cápsula e a tela de configurações. */
 object Bus {
@@ -83,6 +84,9 @@ fun sendPendingIntent(ctx: Context, pi: PendingIntent): Boolean = try {
 
 object Torch {
     val on = MutableStateFlow(false)
+    /** Intensidade máxima suportada (1 = sem ajuste; Android 13+ e aparelhos compatíveis). */
+    val maxLevel = MutableStateFlow(1)
+    val level = MutableStateFlow(1)
     private var camId: String? = null
     private var ready = false
 
@@ -95,9 +99,19 @@ object Torch {
                 ch.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
                     ch.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
             }
+            val id = camId
+            if (id != null && Build.VERSION.SDK_INT >= 33) {
+                val ch = cm.getCameraCharacteristics(id)
+                maxLevel.value = ch.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+                level.value = ch.get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL) ?: 1
+            }
             cm.registerTorchCallback(object : CameraManager.TorchCallback() {
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                     if (cameraId == camId) on.value = enabled
+                }
+
+                override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
+                    if (cameraId == camId) level.value = newStrengthLevel
                 }
             }, Handler(Looper.getMainLooper()))
             ready = true
@@ -105,13 +119,28 @@ object Torch {
         }
     }
 
+    /** 0 desliga; 1..máximo liga com essa intensidade. */
+    fun setLevel(ctx: Context, lvl: Int) {
+        init(ctx)
+        val id = camId ?: return
+        val cm = ctx.getSystemService(CameraManager::class.java)
+        try {
+            if (lvl <= 0) {
+                cm.setTorchMode(id, false)
+            } else if (Build.VERSION.SDK_INT >= 33 && maxLevel.value > 1) {
+                level.value = lvl.coerceIn(1, maxLevel.value)
+                cm.turnOnTorchWithStrengthLevel(id, level.value)
+            } else {
+                cm.setTorchMode(id, true)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun toggle(ctx: Context) {
         init(ctx)
         val id = camId ?: return
-        try {
-            ctx.getSystemService(CameraManager::class.java).setTorchMode(id, !on.value)
-        } catch (_: Exception) {
-        }
+        if (id.isNotEmpty()) setLevel(ctx, if (on.value) 0 else level.value)
     }
 }
 
