@@ -188,6 +188,8 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
             },
     ) {
         val landscape = maxWidth > maxHeight
+        val maxW = maxWidth
+        val maxH = maxHeight
         val density = LocalDensity.current
         val clockWeight = if (cfg.clockStyle == "BOLD") FontWeight.SemiBold else FontWeight.Thin
         // relógio ocupa boa parte da tela, ajustado ao tamanho dela
@@ -237,7 +239,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
                     Spacer(Modifier.width(28.dp))
                     Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                         if (showPlayer && m != null) PlayerCard(m, large = true, night, colors)
-                        else BatteryWidget(batt.level, details.second, details.first, maxHeight * 0.62f, colors)
+                        else BatteryWidget(batt.level, details.second, details.first, maxH * 0.62f, colors)
                     }
                 }
             } else {
@@ -248,7 +250,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
                     clockBlock(Alignment.CenterHorizontally)
                     Spacer(Modifier.weight(1f))
                     if (showPlayer && m != null) PlayerCard(m, large = false, night, colors)
-                    else BatteryWidget(batt.level, details.second, details.first, maxWidth * 0.55f, colors)
+                    else BatteryWidget(batt.level, details.second, details.first, maxW * 0.55f, colors)
                     Spacer(Modifier.weight(0.4f))
                 }
             }
