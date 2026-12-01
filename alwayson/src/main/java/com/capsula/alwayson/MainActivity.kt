@@ -46,6 +46,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -95,6 +97,11 @@ private fun SettingsScreen(tick: Int) {
     val overlayOn = remember(tick) { Settings.canDrawOverlays(ctx) }
     val notifOn = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
     val postLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    var micOn by remember(tick) { mutableStateOf(AudioLevel.hasPermission(ctx)) }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        micOn = ok
+        if (ok) Prefs.update { it.copy(ambientPulse = true) }
+    }
 
     Scaffold(topBar = { LargeTopAppBar(title = { Text("Always On") }) }) { pad ->
         LazyColumn(
@@ -163,6 +170,17 @@ private fun SettingsScreen(tick: Int) {
                         Prefs.update { it.copy(autoRotate = v) }
                     }
                     SwitchRow("Modo noturno vermelho (22h às 6h)", cfg.nightRed) { v -> Prefs.update { it.copy(nightRed = v) } }
+                    SwitchRow("Fundo ambilight com as cores do álbum", cfg.ambient) { v -> Prefs.update { it.copy(ambient = v) } }
+                    if (cfg.ambient) {
+                        SwitchRow("Ambilight pulsa com a música", cfg.ambientPulse && micOn) { v ->
+                            if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            else Prefs.update { it.copy(ambientPulse = v) }
+                        }
+                        Text(
+                            "Para pulsar, o Android pede a permissão de \"Microfone\". Nada é gravado: só o volume do som que está tocando é lido.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                     Text("Relógio", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("THIN" to "Fino", "BOLD" to "Encorpado").forEach { (k, l) ->

@@ -49,6 +49,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -191,6 +192,17 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
                 }
             },
     ) {
+        // fundo ambilight com as cores da capa (desligado no modo noturno)
+        val ambientColors = remember(m?.art) { albumPalette(m?.art) }
+        if (cfg.ambient && !night && m != null && ambientColors != null) {
+            AmbientBackground(ambientColors, m.playing, cfg.ambientPulse)
+        }
+        val pulseOn = cfg.ambient && cfg.ambientPulse && !night && m?.playing == true
+        DisposableEffect(pulseOn) {
+            if (pulseOn) AudioLevel.start(ctx) else AudioLevel.stop()
+            onDispose { AudioLevel.stop() }
+        }
+
         val landscape = maxWidth > maxHeight
         val maxW = maxWidth
         val maxH = maxHeight
@@ -274,7 +286,7 @@ private fun RollingClock(text: String, color: Color, fontSize: TextUnit, weight:
     val style = MaterialTheme.typography.displayLarge.copy(
         fontFeatureSettings = "tnum",
         fontSize = fontSize,
-        lineHeight = fontSize,
+        lineHeight = fontSize * 1.15f,
         fontWeight = weight,
         color = color,
     )
@@ -284,9 +296,9 @@ private fun RollingClock(text: String, color: Color, fontSize: TextUnit, weight:
                 AnimatedContent(
                     targetState = ch,
                     transitionSpec = {
-                        (slideInVertically(tween(420)) { -it / 2 } + fadeIn(tween(420))) togetherWith
-                            (slideOutVertically(tween(420)) { it / 2 } + fadeOut(tween(300))) using
-                            SizeTransform(clip = true)
+                        (slideInVertically(tween(500)) { -it / 4 } + fadeIn(tween(450, delayMillis = 80))) togetherWith
+                            (slideOutVertically(tween(500)) { it / 4 } + fadeOut(tween(300))) using
+                            SizeTransform(clip = false)
                     },
                     contentAlignment = Alignment.Center,
                     label = "digit",

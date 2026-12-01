@@ -29,6 +29,10 @@ data class AodConfig(
     val nightRed: Boolean = true,
     /** THIN (fino) ou BOLD (encorpado). */
     val clockStyle: String = "THIN",
+    /** Luz ambiente nas bordas com as cores da capa do álbum. */
+    val ambient: Boolean = true,
+    /** Ambilight pulsa com a batida da música (precisa da permissão de áudio). */
+    val ambientPulse: Boolean = false,
 )
 
 object Prefs {
@@ -47,6 +51,8 @@ object Prefs {
             autoRotate = p.getBoolean("autoRotate", true),
             nightRed = p.getBoolean("nightRed", true),
             clockStyle = p.getString("clockStyle", "THIN") ?: "THIN",
+            ambient = p.getBoolean("ambient", true),
+            ambientPulse = p.getBoolean("ambientPulse", false),
         )
     }
 
@@ -61,6 +67,8 @@ object Prefs {
             ?.putBoolean("autoRotate", c.autoRotate)
             ?.putBoolean("nightRed", c.nightRed)
             ?.putString("clockStyle", c.clockStyle)
+            ?.putBoolean("ambient", c.ambient)
+            ?.putBoolean("ambientPulse", c.ambientPulse)
             ?.apply()
     }
 }
