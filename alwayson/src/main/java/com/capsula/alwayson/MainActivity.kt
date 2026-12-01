@@ -117,7 +117,7 @@ private fun SettingsScreen(tick: Int) {
                     )
                     val status = when {
                         !cfg.enabled -> "⏸️ Desligado"
-                        !overlayOn -> "⚠️ Falta a permissão \\"Sobrepor a outros apps\\""
+                        !overlayOn -> "⚠️ Falta a permissão \"Sobrepor a outros apps\""
                         else -> "✅ Pronto: apague a tela com o celular carregando"
                     }
                     Text(status, style = MaterialTheme.typography.titleSmall)
@@ -134,7 +134,7 @@ private fun SettingsScreen(tick: Int) {
                     }
                     if (Build.VERSION.SDK_INT >= 33) {
                         Text(
-                            "Opcional: permitir notificações mostra o aviso \\"Always On pronto\\" (pode ficar minimizado).",
+                            "Opcional: permitir notificações mostra o aviso \"Always On pronto\" (pode ficar minimizado).",
                             style = MaterialTheme.typography.bodySmall,
                         )
                         FilledTonalButton({ postLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
@@ -142,8 +142,8 @@ private fun SettingsScreen(tick: Int) {
                         }
                     }
                     Text(
-                        "Se o Android disser \\"Configuração restrita\\": Informações do app → menu ⋮ → " +
-                            "\\"Permitir configurações restritas\\", e tente de novo.",
+                        "Se o Android disser \"Configuração restrita\": Informações do app → menu ⋮ → " +
+                            "\"Permitir configurações restritas\", e tente de novo.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
