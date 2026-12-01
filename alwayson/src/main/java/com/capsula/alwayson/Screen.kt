@@ -3,6 +3,10 @@ package com.capsula.alwayson
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.key
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -106,7 +110,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
     LaunchedEffect(Unit) {
         while (true) {
             now = System.currentTimeMillis()
-            delay(1000)
+            delay(1000 - now % 1000 + 5)
         }
     }
     val hour = remember(now / 60_000) { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
@@ -212,17 +216,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
 
         val clockBlock: @Composable (Alignment.Horizontal) -> Unit = { align ->
             Column(horizontalAlignment = align) {
-                AnimatedContent(time, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(300)) }, label = "time") { t ->
-                    Text(
-                        t,
-                        color = colors.accent,
-                        fontSize = clockSize,
-                        fontWeight = clockWeight,
-                        lineHeight = clockSize,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
-                    )
-                }
+                RollingClock(time, colors.accent, clockSize, clockWeight)
                 Text(date, color = colors.soft, style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(14.dp))
                 chips()
@@ -267,6 +261,39 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
                 color = colors.fg.copy(alpha = 0.5f),
                 style = MaterialTheme.typography.labelMedium,
             )
+        }
+    }
+}
+
+/**
+ * Relógio em que cada algarismo é independente: quando muda, só ele desliza para o lugar
+ * (como um contador). Algarismos de largura igual evitam que o relógio "dance".
+ */
+@Composable
+private fun RollingClock(text: String, color: Color, fontSize: TextUnit, weight: FontWeight) {
+    val style = MaterialTheme.typography.displayLarge.copy(
+        fontFeatureSettings = "tnum",
+        fontSize = fontSize,
+        lineHeight = fontSize,
+        fontWeight = weight,
+        color = color,
+    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        text.forEachIndexed { i, ch ->
+            key(i) {
+                AnimatedContent(
+                    targetState = ch,
+                    transitionSpec = {
+                        (slideInVertically(tween(420)) { -it / 2 } + fadeIn(tween(420))) togetherWith
+                            (slideOutVertically(tween(420)) { it / 2 } + fadeOut(tween(300))) using
+                            SizeTransform(clip = true)
+                    },
+                    contentAlignment = Alignment.Center,
+                    label = "digit",
+                ) { c ->
+                    Text(c.toString(), style = style, maxLines = 1)
+                }
+            }
         }
     }
 }
