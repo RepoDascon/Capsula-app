@@ -23,6 +23,12 @@ data class AodConfig(
     val media: Boolean = true,
     /** Mostrar segundos no relógio. */
     val seconds: Boolean = false,
+    /** Girar pelo sensor mesmo com a rotação do celular bloqueada. */
+    val autoRotate: Boolean = true,
+    /** Tons de vermelho entre 22h e 6h. */
+    val nightRed: Boolean = true,
+    /** THIN (fino) ou BOLD (encorpado). */
+    val clockStyle: String = "THIN",
 )
 
 object Prefs {
@@ -38,6 +44,9 @@ object Prefs {
             brightness = p.getInt("brightness", 8),
             media = p.getBoolean("media", true),
             seconds = p.getBoolean("seconds", false),
+            autoRotate = p.getBoolean("autoRotate", true),
+            nightRed = p.getBoolean("nightRed", true),
+            clockStyle = p.getString("clockStyle", "THIN") ?: "THIN",
         )
     }
 
@@ -49,6 +58,9 @@ object Prefs {
             ?.putInt("brightness", c.brightness)
             ?.putBoolean("media", c.media)
             ?.putBoolean("seconds", c.seconds)
+            ?.putBoolean("autoRotate", c.autoRotate)
+            ?.putBoolean("nightRed", c.nightRed)
+            ?.putString("clockStyle", c.clockStyle)
             ?.apply()
     }
 }

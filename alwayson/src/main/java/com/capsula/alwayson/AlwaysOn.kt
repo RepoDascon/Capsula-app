@@ -156,6 +156,7 @@ class AlwaysOnActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setBrightness(Prefs.config.value.brightness / 100f)
+        applyRotation()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -182,6 +183,15 @@ class AlwaysOnActivity : ComponentActivity() {
         }
     }
 
+    /** Gira pelo sensor mesmo com a rotação automática do celular desligada (se a opção estiver ativa). */
+    private fun applyRotation() {
+        requestedOrientation = if (Prefs.config.value.autoRotate) {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        } else {
+            android.content.pm.ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+        }
+    }
+
     private fun setBrightness(v: Float) {
         window.attributes = window.attributes.apply { screenBrightness = v.coerceIn(0.01f, 1f) }
     }
@@ -199,6 +209,7 @@ class AlwaysOnActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyRotation()
         AlwaysOn.active.value = true
     }
 
@@ -210,228 +221,6 @@ class AlwaysOnActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-    }
-}
-
-@Composable
-private fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock: () -> Unit, onBrighten: (Boolean) -> Unit) {
-    val ctx = LocalContext.current
-    val cfg by Prefs.config.collectAsState()
-    val batt by DeviceState.battery.collectAsState()
-    val media by MediaHub.info.collectAsState()
-    val locked by DeviceState.locked.collectAsState()
-    val nextAlarm by DeviceState.nextAlarm.collectAsState()
-    val accent = MaterialTheme.colorScheme.primary
-
-    // fecha sozinho ao tirar do carregador ou desbloquear
-    var wasLocked by remember { mutableStateOf(locked) }
-    var wasCharging by remember { mutableStateOf(batt.charging) }
-    LaunchedEffect(batt.charging, locked) {
-        if (wasCharging && !batt.charging && !manual) onExit(false)
-        if (wasLocked && !locked) onExit(false)
-        wasLocked = locked
-        wasCharging = batt.charging
-    }
-
-    // relógio
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(1000)
-        }
-    }
-    val br = Locale("pt", "BR")
-    val time = remember(now / 1000, cfg.seconds) {
-        SimpleDateFormat(if (cfg.seconds) "HH:mm:ss" else "HH:mm", br).format(Date(now))
-    }
-    val date = remember(now / 3_600_000) {
-        SimpleDateFormat("EEEE, d 'de' MMMM", br).format(Date(now)).replaceFirstChar { it.uppercase() }
-    }
-
-    // proteção contra marcas na tela: o conteúdo muda um pouco de lugar a cada minuto
-    var shiftX by remember { mutableStateOf(0) }
-    var shiftY by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(60_000)
-            shiftX = Random.nextInt(-14, 15)
-            shiftY = Random.nextInt(-14, 15)
-        }
-    }
-    val ox by animateDpAsState(shiftX.dp, tween(2000), label = "ox")
-    val oy by animateDpAsState(shiftY.dp, tween(2000), label = "oy")
-
-    // toque acende um pouco por alguns segundos
-    var bright by remember { mutableStateOf(false) }
-    LaunchedEffect(bright) {
-        onBrighten(bright)
-        if (bright) {
-            delay(6000)
-            bright = false
-        }
-    }
-    var hint by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        delay(5000)
-        hint = false
-    }
-
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onTap = { bright = true },
-                    onDoubleTap = { onExit(true) },
-                )
-            }
-            .pointerInput(Unit) {
-                var total = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { total = 0f },
-                    onDragEnd = { if (total < -120f) onUnlock() },
-                ) { change, amount ->
-                    change.consume()
-                    total += amount
-                }
-            },
-    ) {
-        val landscape = maxWidth > maxHeight
-        val clockSize = if (landscape) 96.sp else 84.sp
-        val dim = if (bright) 1f else 0.85f
-
-        val clock: @Composable () -> Unit = {
-            Column(horizontalAlignment = if (landscape) Alignment.Start else Alignment.CenterHorizontally) {
-                Text(
-                    time,
-                    color = accent.copy(alpha = dim),
-                    fontSize = clockSize,
-                    fontWeight = FontWeight.Light,
-                    style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
-                )
-                Text(date, color = Color.White.copy(alpha = 0.7f * dim), style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Bolt, null, Modifier.size(20.dp), tint = Green.copy(alpha = dim))
-                    Spacer(Modifier.width(4.dp))
-                    val details = remember(now / 30_000) { Power.details(ctx) }
-                    val parts = listOfNotNull(
-                        if (batt.level >= 0) "${batt.level}%" else null,
-                        details.second?.let { "cheio em ${fmtMinutes(it)}" },
-                        details.first?.let { "%.0f W".format(it) },
-                    )
-                    Text(parts.joinToString(" • "), color = Color.White.copy(alpha = 0.75f * dim), style = MaterialTheme.typography.bodyLarge)
-                }
-                if (nextAlarm > now && nextAlarm - now <= 24 * 3_600_000L) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Alarm, null, Modifier.size(18.dp), tint = Orange.copy(alpha = dim))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            SimpleDateFormat("HH:mm", br).format(Date(nextAlarm)),
-                            color = Color.White.copy(alpha = 0.7f * dim),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                }
-            }
-        }
-
-        val player: @Composable () -> Unit = {
-            val m = media
-            if (m != null && cfg.media) AodPlayer(m, dim)
-        }
-
-        Box(Modifier.fillMaxSize().offset(ox, oy).padding(32.dp)) {
-            if (landscape) {
-                Row(
-                    Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    clock()
-                    Box(Modifier.widthIn(max = 360.dp)) { player() }
-                }
-            } else {
-                Column(
-                    Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    clock()
-                    Spacer(Modifier.height(48.dp))
-                    player()
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = hint,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
-            enter = fadeIn(),
-            exit = fadeOut(tween(800)),
-        ) {
-            Text(
-                "Deslize para cima para desbloquear • toque duas vezes para sair",
-                color = Color.White.copy(alpha = 0.5f),
-                style = MaterialTheme.typography.labelMedium,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AodPlayer(m: MediaInfo, dim: Float) {
-    val fg = Color.White.copy(alpha = dim)
-    Column(Modifier.widthIn(max = 360.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            val img = remember(m.art) { m.art?.asImageBitmap() }
-            if (img != null) {
-                Image(
-                    img, null,
-                    Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)),
-                    contentScale = ContentScale.Crop,
-                    alpha = dim,
-                )
-            } else {
-                Box(
-                    Modifier.size(64.dp).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.1f)),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Filled.MusicNote, null, tint = fg) }
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(m.title, color = fg, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(m.artist, color = fg.copy(alpha = 0.65f * dim), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (m.duration > 0) {
-            var pos by remember { mutableLongStateOf(MediaHub.position()) }
-            LaunchedEffect(m) {
-                while (true) {
-                    pos = MediaHub.position()
-                    delay(1000)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(
-                progress = { (pos.toFloat() / m.duration).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = dim),
-                trackColor = Color.White.copy(alpha = 0.12f),
-                drawStopIndicator = {},
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            IconButton({ MediaHub.prev() }) { Icon(Icons.Filled.SkipPrevious, "Anterior", Modifier.size(34.dp), tint = fg) }
-            IconButton({ MediaHub.playPause() }, Modifier.size(64.dp)) {
-                Icon(if (m.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/Pause", Modifier.size(48.dp), tint = fg)
-            }
-            IconButton({ MediaHub.next() }) { Icon(Icons.Filled.SkipNext, "Próxima", Modifier.size(34.dp), tint = fg) }
-        }
     }
 }
 

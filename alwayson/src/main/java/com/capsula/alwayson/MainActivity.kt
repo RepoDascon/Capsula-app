@@ -29,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -112,7 +113,8 @@ private fun SettingsScreen(tick: Int) {
                             "• Some ao tirar do carregador ou desbloquear\n" +
                             "• Deslize para cima para desbloquear\n" +
                             "• Toque duas vezes ou aperte o botão de ligar para apagar\n" +
-                            "• Um toque aumenta o brilho por alguns segundos",
+                            "• Um toque aumenta o brilho por alguns segundos\n" +
+                            "• Deitado: relógio à esquerda e música (ou bateria) à direita",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     val status = when {
@@ -157,6 +159,20 @@ private fun SettingsScreen(tick: Int) {
                     }
                     SwitchRow("Controles da música", cfg.media) { v -> Prefs.update { it.copy(media = v) } }
                     SwitchRow("Mostrar segundos", cfg.seconds) { v -> Prefs.update { it.copy(seconds = v) } }
+                    SwitchRow("Girar sozinho (mesmo com a rotação do celular bloqueada)", cfg.autoRotate) { v ->
+                        Prefs.update { it.copy(autoRotate = v) }
+                    }
+                    SwitchRow("Modo noturno vermelho (22h às 6h)", cfg.nightRed) { v -> Prefs.update { it.copy(nightRed = v) } }
+                    Text("Relógio", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("THIN" to "Fino", "BOLD" to "Encorpado").forEach { (k, l) ->
+                            FilterChip(
+                                selected = cfg.clockStyle == k,
+                                onClick = { Prefs.update { it.copy(clockStyle = k) } },
+                                label = { Text(l) },
+                            )
+                        }
+                    }
                     Column {
                         Row {
                             Text("Brilho", Modifier.weight(1f))
