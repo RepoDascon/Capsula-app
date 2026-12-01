@@ -1,4 +1,4 @@
-package com.capsula.app
+package com.capsula.alwayson
 
 import android.app.KeyguardManager
 import android.content.Context
@@ -107,7 +107,7 @@ object AlwaysOn {
             return
         }
         val c = Prefs.config.value
-        if (!c.aodCharging || suppressed || !Bus.battery.value.charging) return
+        if (!c.enabled || suppressed || !DeviceState.battery.value.charging) return
         show(ctx)
     }
 
@@ -155,7 +155,7 @@ class AlwaysOnActivity : ComponentActivity() {
         setShowWhenLocked(true)
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setBrightness(Prefs.config.value.aodBrightness / 100f)
+        setBrightness(Prefs.config.value.brightness / 100f)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             hide(WindowInsetsCompat.Type.systemBars())
@@ -176,7 +176,7 @@ class AlwaysOnActivity : ComponentActivity() {
                         finish()
                     },
                     onUnlock = { unlock() },
-                    onBrighten = { on -> setBrightness(if (on) 0.35f else Prefs.config.value.aodBrightness / 100f) },
+                    onBrighten = { on -> setBrightness(if (on) 0.35f else Prefs.config.value.brightness / 100f) },
                 )
             }
         }
@@ -217,10 +217,10 @@ class AlwaysOnActivity : ComponentActivity() {
 private fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock: () -> Unit, onBrighten: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     val cfg by Prefs.config.collectAsState()
-    val batt by Bus.battery.collectAsState()
+    val batt by DeviceState.battery.collectAsState()
     val media by MediaHub.info.collectAsState()
-    val locked by Sys.locked.collectAsState()
-    val nextAlarm by Sys.nextAlarm.collectAsState()
+    val locked by DeviceState.locked.collectAsState()
+    val nextAlarm by DeviceState.nextAlarm.collectAsState()
     val accent = MaterialTheme.colorScheme.primary
 
     // fecha sozinho ao tirar do carregador ou desbloquear
@@ -242,7 +242,9 @@ private fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, o
         }
     }
     val br = Locale("pt", "BR")
-    val time = remember(now / 60_000) { SimpleDateFormat("HH:mm", br).format(Date(now)) }
+    val time = remember(now / 1000, cfg.seconds) {
+        SimpleDateFormat(if (cfg.seconds) "HH:mm:ss" else "HH:mm", br).format(Date(now))
+    }
     val date = remember(now / 3_600_000) {
         SimpleDateFormat("EEEE, d 'de' MMMM", br).format(Date(now)).replaceFirstChar { it.uppercase() }
     }
@@ -339,7 +341,7 @@ private fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, o
 
         val player: @Composable () -> Unit = {
             val m = media
-            if (m != null && cfg.aodMedia) AodPlayer(m, dim)
+            if (m != null && cfg.media) AodPlayer(m, dim)
         }
 
         Box(Modifier.fillMaxSize().offset(ox, oy).padding(32.dp)) {

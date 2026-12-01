@@ -1,5 +1,10 @@
 # Cápsula
 
+Este repositório tem **dois apps**:
+- **Cápsula** (`app/`): a cápsula animada em volta da câmera.
+- **Always On** (`alwayson/`): tela de relógio, bateria e música ao apagar a tela carregando (estilo StandBy). Funciona sozinho, sem o Cápsula.
+
+
 App Android (Kotlin + Jetpack Compose) que coloca uma cápsula animada em volta da câmera frontal, no estilo Material 3 Expressive.
 
 ## Funcionalidades

@@ -64,10 +64,8 @@ object Sys {
                 Intent.ACTION_SCREEN_ON -> updateLocked(ctx)
                 Intent.ACTION_SCREEN_OFF -> {
                     updateLocked(ctx)
-                    AlwaysOn.onScreenOff(ctx)
                 }
                 Intent.ACTION_USER_PRESENT -> {
-                    AlwaysOn.onUnlocked()
                     locked.value = false
                     unlockEvent.value = System.currentTimeMillis()
                 }

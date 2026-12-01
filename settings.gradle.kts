@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "Capsula"
 include(":app")
+include(":alwayson")

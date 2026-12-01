@@ -36,18 +36,26 @@ jobs:
             echo "::error::${line}"
           done
 
-      - name: Renomear APK
-        run: cp app/build/outputs/apk/release/app-release.apk Capsula-${{ github.run_number }}.apk
+      - name: Renomear APKs
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Capsula-${{ github.run_number }}.apk
+          cp alwayson/build/outputs/apk/release/alwayson-release.apk AlwaysOn-${{ github.run_number }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Capsula-apk
-          path: Capsula-${{ github.run_number }}.apk
+          name: apks
+          path: |
+            Capsula-${{ github.run_number }}.apk
+            AlwaysOn-${{ github.run_number }}.apk
 
       - name: Publicar em Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
           name: Cápsula ${{ github.run_number }}
-          body: Baixe o arquivo .apk abaixo e instale no celular.
-          files: Capsula-${{ github.run_number }}.apk
+          body: |
+            Dois apps: **Capsula** (a cápsula em volta da câmera) e **AlwaysOn** (relógio e música ao carregar).
+            Baixe o .apk que quiser e instale no celular.
+          files: |
+            Capsula-${{ github.run_number }}.apk
+            AlwaysOn-${{ github.run_number }}.apk
