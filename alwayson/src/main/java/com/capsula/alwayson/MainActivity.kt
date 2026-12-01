@@ -18,6 +18,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -89,7 +91,7 @@ private fun open(ctx: Context, intent: Intent) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsScreen(tick: Int) {
     val ctx = LocalContext.current
@@ -181,13 +183,36 @@ private fun SettingsScreen(tick: Int) {
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    Text("Relógio", style = MaterialTheme.typography.labelLarge)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("THIN" to "Fino", "BOLD" to "Encorpado").forEach { (k, l) ->
+                    Text("Estilo do relógio", style = MaterialTheme.typography.labelLarge)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CLOCK_STYLES.forEach { (k, l) ->
                             FilterChip(
                                 selected = cfg.clockStyle == k,
                                 onClick = { Prefs.update { it.copy(clockStyle = k) } },
                                 label = { Text(l) },
+                            )
+                        }
+                    }
+                    if (cfg.seconds && cfg.clockStyle != "ANALOG") {
+                        Text("Posição dos segundos", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SECONDS_POSITIONS.forEach { (k, l) ->
+                                FilterChip(
+                                    selected = cfg.secondsPos == k,
+                                    onClick = { Prefs.update { it.copy(secondsPos = k) } },
+                                    label = { Text(l) },
+                                )
+                            }
+                        }
+                        Column {
+                            Row {
+                                Text("Tamanho dos segundos", Modifier.weight(1f))
+                                Text("${cfg.secondsScale}%")
+                            }
+                            Slider(
+                                value = cfg.secondsScale.toFloat(),
+                                onValueChange = { v -> Prefs.update { it.copy(secondsScale = v.roundToInt()) } },
+                                valueRange = 25f..100f,
                             )
                         }
                     }

@@ -29,6 +29,10 @@ data class AodConfig(
     val nightRed: Boolean = true,
     /** THIN (fino) ou BOLD (encorpado). */
     val clockStyle: String = "THIN",
+    /** Posição dos segundos: SIDE (ao lado, embaixo), TOP (ao lado, em cima), BELOW (abaixo). */
+    val secondsPos: String = "SIDE",
+    /** Tamanho dos segundos em % do relógio. */
+    val secondsScale: Int = 40,
     /** Luz ambiente nas bordas com as cores da capa do álbum. */
     val ambient: Boolean = true,
     /** Ambilight pulsa com a batida da música (precisa da permissão de áudio). */
@@ -51,6 +55,8 @@ object Prefs {
             autoRotate = p.getBoolean("autoRotate", true),
             nightRed = p.getBoolean("nightRed", true),
             clockStyle = p.getString("clockStyle", "THIN") ?: "THIN",
+            secondsPos = p.getString("secondsPos", "SIDE") ?: "SIDE",
+            secondsScale = p.getInt("secondsScale", 40),
             ambient = p.getBoolean("ambient", true),
             ambientPulse = p.getBoolean("ambientPulse", false),
         )
@@ -67,6 +73,8 @@ object Prefs {
             ?.putBoolean("autoRotate", c.autoRotate)
             ?.putBoolean("nightRed", c.nightRed)
             ?.putString("clockStyle", c.clockStyle)
+            ?.putString("secondsPos", c.secondsPos)
+            ?.putInt("secondsScale", c.secondsScale)
             ?.putBoolean("ambient", c.ambient)
             ?.putBoolean("ambientPulse", c.ambientPulse)
             ?.apply()

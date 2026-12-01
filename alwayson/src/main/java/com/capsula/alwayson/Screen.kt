@@ -158,9 +158,6 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
     }
 
     val br = Locale("pt", "BR")
-    val time = remember(now / 1000, cfg.seconds) {
-        SimpleDateFormat(if (cfg.seconds) "HH:mm:ss" else "HH:mm", br).format(Date(now))
-    }
     val date = remember(now / 3_600_000) {
         SimpleDateFormat("EEEE, d 'de' MMMM", br).format(Date(now)).replaceFirstChar { it.uppercase() }
     }
@@ -207,13 +204,15 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
         val maxW = maxWidth
         val maxH = maxHeight
         val density = LocalDensity.current
-        val clockWeight = if (cfg.clockStyle == "BOLD") FontWeight.SemiBold else FontWeight.Thin
-        // relógio ocupa boa parte da tela, ajustado ao tamanho dela
+        // relógio ocupa boa parte da tela, ajustado ao tamanho dela e ao estilo
+        val units = clockWidthUnits(cfg)
+        val stacked = cfg.clockStyle == "STACKED"
         val clockSize: TextUnit = with(density) {
-            val digits = if (cfg.seconds) 8 else 5
-            if (landscape) minOf(maxHeight * 0.42f, (maxWidth * 0.55f) / (digits * 0.56f)).toSp()
-            else (maxWidth * 0.86f / (digits * 0.56f)).toSp()
+            val byWidth = (if (landscape) maxW * 0.55f else maxW * 0.84f) / (units * 0.6f)
+            val byHeight = if (landscape) maxH * (if (stacked) 0.34f else 0.40f) else maxH * (if (stacked) 0.2f else 0.16f)
+            minOf(byWidth, byHeight).toSp()
         }
+        val analogSize = if (landscape) minOf(maxH * 0.62f, maxW * 0.42f) else minOf(maxW * 0.66f, maxH * 0.36f)
 
         val chips: @Composable () -> Unit = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -228,7 +227,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
 
         val clockBlock: @Composable (Alignment.Horizontal) -> Unit = { align ->
             Column(horizontalAlignment = align) {
-                RollingClock(time, colors.accent, clockSize, clockWeight)
+                ClockView(cfg, now, colors.accent, clockSize, analogSize, align)
                 Text(date, color = colors.soft, style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(14.dp))
                 chips()
@@ -273,39 +272,6 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
                 color = colors.fg.copy(alpha = 0.5f),
                 style = MaterialTheme.typography.labelMedium,
             )
-        }
-    }
-}
-
-/**
- * Relógio em que cada algarismo é independente: quando muda, só ele desliza para o lugar
- * (como um contador). Algarismos de largura igual evitam que o relógio "dance".
- */
-@Composable
-private fun RollingClock(text: String, color: Color, fontSize: TextUnit, weight: FontWeight) {
-    val style = MaterialTheme.typography.displayLarge.copy(
-        fontFeatureSettings = "tnum",
-        fontSize = fontSize,
-        lineHeight = fontSize * 1.15f,
-        fontWeight = weight,
-        color = color,
-    )
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        text.forEachIndexed { i, ch ->
-            key(i) {
-                AnimatedContent(
-                    targetState = ch,
-                    transitionSpec = {
-                        (slideInVertically(tween(500)) { -it / 4 } + fadeIn(tween(450, delayMillis = 80))) togetherWith
-                            (slideOutVertically(tween(500)) { it / 4 } + fadeOut(tween(300))) using
-                            SizeTransform(clip = false)
-                    },
-                    contentAlignment = Alignment.Center,
-                    label = "digit",
-                ) { c ->
-                    Text(c.toString(), style = style, maxLines = 1)
-                }
-            }
         }
     }
 }
