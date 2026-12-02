@@ -28,7 +28,7 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
-import androidx.glance.appwidget.action.actionStartActivity
+import androidx.glance.action.actionStartActivity
 import androidx.glance.appwidget.appWidgetBackground
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -73,12 +73,6 @@ private fun ringBitmap(level: Int, color: Color, track: Color, size: Int = 144):
         c.drawArc(r, -90f, 360f * level.coerceIn(0, 100) / 100f, false, p)
     }
     return bmp
-}
-
-private fun levelColor(level: Int) = when {
-    level <= 10 -> Color(0xFFFF453A)
-    level <= 20 -> Color(0xFFFF9F0A)
-    else -> Color(0xFF34C759)
 }
 
 /** Bateria do celular lida na hora (funciona mesmo com o serviço parado). */
