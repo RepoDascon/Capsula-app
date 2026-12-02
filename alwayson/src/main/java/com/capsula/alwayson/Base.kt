@@ -48,10 +48,12 @@ data class AodConfig(
 
 object Prefs {
     private var sp: SharedPreferences? = null
+    private var app: Context? = null
     val config = MutableStateFlow(AodConfig())
 
     fun init(ctx: Context) {
         if (sp != null) return
+        app = ctx.applicationContext
         val p = ctx.applicationContext.getSharedPreferences("alwayson", Context.MODE_PRIVATE)
         sp = p
         config.value = AodConfig(
@@ -74,8 +76,10 @@ object Prefs {
     }
 
     fun update(change: (AodConfig) -> AodConfig) {
-        val c = change(config.value)
+        val old = config.value
+        val c = change(old)
         config.value = c
+        if (c.clockStyle != old.clockStyle) app?.let { ClockWidget.refresh(it) }
         sp?.edit()
             ?.putBoolean("enabled", c.enabled)
             ?.putInt("brightness", c.brightness)
