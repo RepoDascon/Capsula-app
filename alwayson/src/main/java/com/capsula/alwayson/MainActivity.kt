@@ -71,6 +71,14 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
 import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.roundToInt
 
@@ -137,7 +145,7 @@ private fun SettingsScreen(tick: Int) {
     val styleName = CLOCK_STYLES.firstOrNull { it.first == cfg.clockStyle }?.second ?: "Fino"
     val groups = listOf(
         SettingsGroup("Tela", listOf(
-            SettingsPage("clock", "Relógio", "$styleName" + if (cfg.seconds) " · com segundos" else "", Icons.Filled.Schedule, 0),
+            SettingsPage("clock", "Relógio", "$styleName · ${clockColorName(cfg)}" + if (cfg.seconds) " · segundos" else "", Icons.Filled.Schedule, 0),
             SettingsPage("look", "Aparência", "Brilho ${cfg.brightness}% · " + (if (cfg.ambient) "ambilight" else "sem ambilight") + (if (cfg.nightRed) " · noturno vermelho" else ""), Icons.Filled.Palette, 0),
             SettingsPage("content", "O que mostrar", "Música, próximo alarme e notificações", Icons.Filled.Dashboard, 1),
             SettingsPage("pages", "Páginas", listOfNotNull("Relógio", if (cfg.pagePhotos) "Fotos" else null, if (cfg.pageCalendar) "Calendário" else null).joinToString(" · "), Icons.Filled.ViewCarousel, 1),
@@ -213,6 +221,11 @@ private fun SettingsScreen(tick: Int) {
                     item {
                         Section("Estilo") {
                             ChipsItem("Escolha o visual do relógio", CLOCK_STYLES, cfg.clockStyle) { k -> Prefs.update { it.copy(clockStyle = k) } }
+                        }
+                    }
+                    item {
+                        Section("Cor") {
+                            ClockColorPicker(cfg)
                         }
                     }
                     item {
@@ -344,4 +357,90 @@ private fun PermRow(title: String, sub: String, ok: Boolean, onClick: () -> Unit
 @Composable
 private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
     SwitchItem(label, value, onChange = onChange)
+}
+
+
+/** Escolha da cor do relógio: automáticas, cores prontas e um tom livre. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClockColorPicker(cfg: AodConfig) {
+    val system = MaterialTheme.colorScheme.primary
+    val preview = resolveClockColor(cfg, system, null)
+    Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+        // amostra
+        Box(
+            Modifier.fillMaxWidth().height(86.dp).clip(RoundedCornerShape(22.dp)).background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date()),
+                color = preview, fontSize = 52.sp, fontWeight = FontWeight.Light,
+            )
+            if (cfg.clockColor == "ALBUM") {
+                Text(
+                    "Muda com a capa da música", color = Color.White.copy(alpha = 0.6f),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Automáticas", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = cfg.clockColor == "SYSTEM",
+                onClick = { Prefs.update { it.copy(clockColor = "SYSTEM") } },
+                label = { Text("Do sistema") },
+                leadingIcon = { Box(Modifier.size(14.dp).clip(CircleShape).background(system)) },
+            )
+            FilterChip(
+                selected = cfg.clockColor == "ALBUM",
+                onClick = { Prefs.update { it.copy(clockColor = "ALBUM") } },
+                label = { Text("Do álbum tocando") },
+                leadingIcon = { Icon(Icons.Filled.MusicNote, null, Modifier.size(16.dp)) },
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("Cores", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CLOCK_COLORS.forEach { (key, name, color) ->
+                Swatch(color, cfg.clockColor == key, name) { Prefs.update { it.copy(clockColor = key) } }
+            }
+            // tom livre
+            Swatch(
+                Brush.sweepGradient(List(7) { hueColor(it * 60) }), cfg.clockColor == "CUSTOM", "Personalizada",
+            ) { Prefs.update { it.copy(clockColor = "CUSTOM") } }
+        }
+        if (cfg.clockColor == "CUSTOM") {
+            Spacer(Modifier.height(14.dp))
+            Box(
+                Modifier.fillMaxWidth().height(14.dp).clip(CircleShape)
+                    .background(Brush.horizontalGradient(List(13) { hueColor(it * 30) })),
+            )
+            Slider(
+                value = cfg.clockHue.toFloat(),
+                onValueChange = { v -> Prefs.update { it.copy(clockHue = v.toInt()) } },
+                valueRange = 0f..360f,
+                colors = SliderDefaults.colors(thumbColor = hueColor(cfg.clockHue), activeTrackColor = Color.Transparent, inactiveTrackColor = Color.Transparent),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Swatch(color: Color, selected: Boolean, name: String, onClick: () -> Unit) =
+    Swatch(SolidColor(color), selected, name, onClick)
+
+@Composable
+private fun Swatch(brush: Brush, selected: Boolean, name: String, onClick: () -> Unit) {
+    val ring = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).border(2.5.dp, ring, CircleShape).padding(5.dp)
+            .clip(CircleShape).background(brush).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) Icon(Icons.Filled.Check, name, Modifier.size(18.dp), tint = Color.Black.copy(alpha = 0.75f))
+    }
 }

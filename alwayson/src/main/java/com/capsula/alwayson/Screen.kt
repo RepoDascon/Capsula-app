@@ -122,7 +122,9 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
     val night = cfg.nightRed && (hour >= 22 || hour < 6)
 
     val primary = MaterialTheme.colorScheme.primary
-    val accent by animateColorAsState(if (night) NightRed else primary, tween(1500), label = "accent")
+    val albumMain = remember(media?.art) { albumPalette(media?.art)?.firstOrNull() }
+    val clockColor = resolveClockColor(cfg, primary, if (media != null) albumMain else null)
+    val accent by animateColorAsState(if (night) NightRed else clockColor, tween(1500), label = "accent")
     val fg by animateColorAsState(if (night) NightRed else Color.White, tween(1500), label = "fg")
     val colors = AodColors(
         fg = fg,

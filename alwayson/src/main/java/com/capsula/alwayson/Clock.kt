@@ -228,3 +228,39 @@ private fun AnalogClock(cal: Calendar, showSeconds: Boolean, color: Color, size:
         drawCircle(color, radius = r * 0.045f, center = c)
     }
 }
+
+
+/** Cores prontas do relógio (chave, nome, cor). */
+val CLOCK_COLORS = listOf(
+    Triple("WHITE", "Branco", Color(0xFFFFFFFF)),
+    Triple("#FF6B6B", "Vermelho", Color(0xFFFF6B6B)),
+    Triple("#FFA24C", "Laranja", Color(0xFFFFA24C)),
+    Triple("#FFD84D", "Amarelo", Color(0xFFFFD84D)),
+    Triple("#5EE38A", "Verde", Color(0xFF5EE38A)),
+    Triple("#3FE0D0", "Ciano", Color(0xFF3FE0D0)),
+    Triple("#64A8FF", "Azul", Color(0xFF64A8FF)),
+    Triple("#A98BFF", "Roxo", Color(0xFFA98BFF)),
+    Triple("#FF7EC8", "Rosa", Color(0xFFFF7EC8)),
+)
+
+/** Cor do tom personalizado: viva, mas clara o bastante para ler no preto. */
+fun hueColor(hue: Int): Color = Color.hsv(hue.coerceIn(0, 360).toFloat() % 360f, 0.55f, 1f)
+
+/**
+ * Resolve a cor do relógio pela configuração.
+ * [system] é a cor do Material You e [album] a cor da capa da música (se houver).
+ */
+fun resolveClockColor(cfg: AodConfig, system: Color, album: Color?): Color = when (cfg.clockColor) {
+    "SYSTEM" -> system
+    "ALBUM" -> album ?: system
+    "CUSTOM" -> hueColor(cfg.clockHue)
+    else -> CLOCK_COLORS.firstOrNull { it.first == cfg.clockColor }?.third ?: system
+}
+
+/** Nome curto da cor escolhida (para o resumo nos ajustes). */
+fun clockColorName(cfg: AodConfig): String = when (cfg.clockColor) {
+    "SYSTEM" -> "Cor do sistema"
+    "ALBUM" -> "Cor do álbum"
+    "CUSTOM" -> "Cor personalizada"
+    else -> CLOCK_COLORS.firstOrNull { it.first == cfg.clockColor }?.second ?: "Cor do sistema"
+}

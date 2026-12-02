@@ -44,6 +44,10 @@ data class AodConfig(
     val ambient: Boolean = true,
     /** Ambilight pulsa com a batida da música (precisa da permissão de áudio). */
     val ambientPulse: Boolean = false,
+    /** Cor do relógio: SYSTEM (Material You), ALBUM (capa da música), WHITE, CUSTOM (tom escolhido) ou #RRGGBB. */
+    val clockColor: String = "SYSTEM",
+    /** Tom (0..360) da cor personalizada. */
+    val clockHue: Int = 200,
 )
 
 object Prefs {
@@ -72,6 +76,8 @@ object Prefs {
             pageCalendar = p.getBoolean("pageCalendar", true),
             ambient = p.getBoolean("ambient", true),
             ambientPulse = p.getBoolean("ambientPulse", false),
+            clockColor = p.getString("clockColor", "SYSTEM") ?: "SYSTEM",
+            clockHue = p.getInt("clockHue", 200),
         )
     }
 
@@ -95,6 +101,8 @@ object Prefs {
             ?.putBoolean("pageCalendar", c.pageCalendar)
             ?.putBoolean("ambient", c.ambient)
             ?.putBoolean("ambientPulse", c.ambientPulse)
+            ?.putString("clockColor", c.clockColor)
+            ?.putInt("clockHue", c.clockHue)
             ?.apply()
     }
 }
