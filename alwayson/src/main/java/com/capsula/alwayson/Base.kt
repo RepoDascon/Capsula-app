@@ -33,6 +33,8 @@ data class AodConfig(
     val secondsPos: String = "SIDE",
     /** Tamanho dos segundos em % do relógio. */
     val secondsScale: Int = 40,
+    /** Mostrar o próximo alarme. */
+    val showAlarm: Boolean = true,
     /** Ícones dos apps com notificações pendentes embaixo do relógio. */
     val notifIcons: Boolean = true,
     /** Páginas extras (deslizar para o lado). */
@@ -62,6 +64,7 @@ object Prefs {
             clockStyle = p.getString("clockStyle", "THIN") ?: "THIN",
             secondsPos = p.getString("secondsPos", "SIDE") ?: "SIDE",
             secondsScale = p.getInt("secondsScale", 40),
+            showAlarm = p.getBoolean("showAlarm", true),
             notifIcons = p.getBoolean("notifIcons", true),
             pagePhotos = p.getBoolean("pagePhotos", true),
             pageCalendar = p.getBoolean("pageCalendar", true),
@@ -83,6 +86,7 @@ object Prefs {
             ?.putString("clockStyle", c.clockStyle)
             ?.putString("secondsPos", c.secondsPos)
             ?.putInt("secondsScale", c.secondsScale)
+            ?.putBoolean("showAlarm", c.showAlarm)
             ?.putBoolean("notifIcons", c.notifIcons)
             ?.putBoolean("pagePhotos", c.pagePhotos)
             ?.putBoolean("pageCalendar", c.pageCalendar)

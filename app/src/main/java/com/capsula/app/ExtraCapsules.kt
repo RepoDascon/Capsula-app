@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -131,7 +132,11 @@ fun ExtraCapsule(slot: Int) {
             val txt = remember(nextAlarm) { SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date(nextAlarm)) }
             ExtraContent(Icons.Filled.Alarm, txt, Orange)
         }
-        ExtraType.SPEED -> if (speed.first < 1_000) null else ExtraContent(Icons.Filled.ArrowDownward, fmtSpeed(speed.first))
+        ExtraType.SPEED -> if (speed.second > speed.first * 2 && speed.second > 20_000) {
+            ExtraContent(Icons.Filled.ArrowUpward, fmtSpeed(speed.second))
+        } else {
+            ExtraContent(Icons.Filled.ArrowDownward, fmtSpeed(speed.first))
+        }
     }
 
     val scheme = if (Build.VERSION.SDK_INT >= 31) dynamicDarkColorScheme(ctx) else darkColorScheme()

@@ -48,6 +48,7 @@ object Sys {
     private var firstRinger = true
     private var lastWifi: Boolean? = null
     private var lastVpn: Boolean? = null
+    private val samples = ArrayDeque<Pair<Long, Long>>()
     private var lastRx = -1L
     private var lastTx = -1L
     private var netCallback: ConnectivityManager.NetworkCallback? = null
@@ -208,12 +209,19 @@ object Sys {
             if (wantSpeed && screenOn) {
                 val rx = TrafficStats.getTotalRxBytes()
                 val tx = TrafficStats.getTotalTxBytes()
-                if (lastRx >= 0 && rx >= lastRx && tx >= lastTx) speed.value = (rx - lastRx) to (tx - lastTx)
+                if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
+                    // aparelho não informa o tráfego
+                } else if (lastRx >= 0 && rx >= lastRx && tx >= lastTx) {
+                    samples.addLast((rx - lastRx) to (tx - lastTx))
+                    while (samples.size > 3) samples.removeFirst()
+                    speed.value = samples.sumOf { it.first } / samples.size to samples.sumOf { it.second } / samples.size
+                }
                 lastRx = rx
                 lastTx = tx
             } else {
                 lastRx = -1
                 lastTx = -1
+                samples.clear()
                 if (speed.value.first != 0L || speed.value.second != 0L) speed.value = 0L to 0L
             }
             handler.postDelayed(this, 1000)
@@ -243,8 +251,7 @@ object Power {
 
 fun fmtSpeed(bps: Long): String = when {
     bps >= 1_000_000 -> "%.1f MB/s".format(bps / 1_000_000.0).replace('.', ',')
-    bps >= 1_000 -> "${bps / 1_000} KB/s"
-    else -> "$bps B/s"
+    else -> "${bps / 1_000} KB/s"
 }
 
 fun fmtMinutes(m: Int): String = if (m >= 60) "${m / 60}h${"%02d".format(m % 60)}" else "${m} min"

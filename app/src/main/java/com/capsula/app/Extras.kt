@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.AirplanemodeActive
 import androidx.compose.material.icons.filled.AirplanemodeInactive
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CenterFocusStrong
@@ -292,10 +293,11 @@ fun LockedPill(cfg: Config) {
 @Composable
 fun SpeedPill(cfg: Config) {
     val sp by Sys.speed.collectAsState()
+    val up = sp.second > sp.first
     CompactPill(cfg, 90, {
-        Icon(Icons.Filled.ArrowDownward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(if (up) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
     }) {
-        Text(fmtSpeed(sp.first), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Text(fmtSpeed(if (up) sp.second else sp.first), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
     }
 }
 

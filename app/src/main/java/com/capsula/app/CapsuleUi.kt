@@ -317,7 +317,7 @@ fun CapsuleRoot(svc: CapsuleHost) {
             else -> if (lyricLine != null) Kind.LYRICS else Kind.MEDIA
         }
         locked && cfg.showLock -> Kind.LOCKED
-        cfg.showSpeed && speed.first > 150_000 -> Kind.SPEED
+        cfg.showSpeed && (speed.first > 50_000 || speed.second > 50_000) -> Kind.SPEED
         showAlarm -> Kind.NEXT_ALARM
         else -> Kind.IDLE
     }
@@ -1176,7 +1176,8 @@ private fun ControlsPage(svc: CapsuleHost) {
             }
         }
 
-        if (Prefs.config.value.showSpeed) {
+        val pc = Prefs.config.value
+        if (pc.showSpeed || pc.extra1 == "SPEED" || pc.extra2 == "SPEED") {
             val sp by Sys.speed.collectAsState()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Text("↓ ${fmtSpeed(sp.first)}", style = MaterialTheme.typography.labelLarge)

@@ -166,7 +166,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
         SimpleDateFormat("EEEE, d 'de' MMMM", br).format(Date(now)).replaceFirstChar { it.uppercase() }
     }
     val details = remember(now / 30_000) { Power.details(ctx) }
-    val alarmText = if (nextAlarm > now && nextAlarm - now <= 24 * 3_600_000L) {
+    val alarmText = if (cfg.showAlarm && nextAlarm > now && nextAlarm - now <= 24 * 3_600_000L) {
         SimpleDateFormat("HH:mm", br).format(Date(nextAlarm))
     } else null
     val m = media

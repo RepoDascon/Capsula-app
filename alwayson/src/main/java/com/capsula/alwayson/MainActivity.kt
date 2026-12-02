@@ -55,6 +55,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -115,168 +132,234 @@ private fun SettingsScreen(tick: Int) {
         if (ok) Prefs.update { it.copy(ambientPulse = true) }
     }
 
-    Scaffold(topBar = { LargeTopAppBar(title = { Text("Always On") }) }) { pad ->
-        LazyColumn(
-            contentPadding = PaddingValues(
-                start = 16.dp, end = 16.dp,
-                top = pad.calculateTopPadding(),
-                bottom = pad.calculateBottomPadding() + 32.dp,
+    val upd by Updater.state.collectAsState()
+    val ready = cfg.enabled && overlayOn
+    val styleName = CLOCK_STYLES.firstOrNull { it.first == cfg.clockStyle }?.second ?: "Fino"
+    val groups = listOf(
+        SettingsGroup("Tela", listOf(
+            SettingsPage("clock", "Relógio", "$styleName" + if (cfg.seconds) " · com segundos" else "", Icons.Filled.Schedule, 0),
+            SettingsPage("look", "Aparência", "Brilho ${cfg.brightness}% · " + (if (cfg.ambient) "ambilight" else "sem ambilight") + (if (cfg.nightRed) " · noturno vermelho" else ""), Icons.Filled.Palette, 0),
+            SettingsPage("content", "O que mostrar", "Música, próximo alarme e notificações", Icons.Filled.Dashboard, 1),
+            SettingsPage("pages", "Páginas", listOfNotNull("Relógio", if (cfg.pagePhotos) "Fotos" else null, if (cfg.pageCalendar) "Calendário" else null).joinToString(" · "), Icons.Filled.ViewCarousel, 1),
+        )),
+        SettingsGroup("Sistema", listOf(
+            SettingsPage("perms", "Permissões", if (overlayOn && notifOn) "Tudo pronto" else "Falta permitir algo", Icons.Filled.Shield, 2),
+            SettingsPage(
+                "update", "Atualização",
+                when (val u = upd) {
+                    is Updater.State.Available -> "Nova versão ${u.release.version} disponível!"
+                    Updater.State.UpToDate -> "Versão mais recente"
+                    else -> "Versão ${Updater.currentVersion(ctx)}"
+                },
+                Icons.Filled.SystemUpdate, 2,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Section("Como funciona") {
-                    Text(
-                        "Ao apagar a tela com o celular carregando, mostra relógio, data, bateria, " +
-                            "próximo alarme e os controles da música, com brilho baixo (estilo StandBy).\n\n" +
-                            "• Some ao tirar do carregador ou desbloquear\n" +
-                            "• Deslize para cima para desbloquear\n" +
-                            "• Toque duas vezes ou aperte o botão de ligar para apagar\n" +
-                            "• Um toque aumenta o brilho por alguns segundos\n" +
-                            "• Deitado: relógio à esquerda e música (ou bateria) à direita",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    val status = when {
-                        !cfg.enabled -> "⏸️ Desligado"
-                        !overlayOn -> "⚠️ Falta a permissão \"Sobrepor a outros apps\""
-                        else -> "✅ Pronto: apague a tela com o celular carregando"
-                    }
-                    Text(status, style = MaterialTheme.typography.titleSmall)
-                }
-            }
+            SettingsPage("help", "Como funciona", "Gestos e quando aparece", Icons.AutoMirrored.Filled.HelpOutline, 2),
+        )),
+    )
 
-            item { Section("Atualização") { UpdateCardContent() } }
-
-            item {
-                Section("Permissões") {
-                    PermRow("Sobrepor a outros apps", "Necessária para abrir sozinho com a tela apagada", overlayOn) {
-                        open(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
-                    }
-                    PermRow("Acesso a notificações", "Para mostrar e controlar a música (nada é lido)", notifOn) {
-                        open(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    }
-                    if (Build.VERSION.SDK_INT >= 33) {
+    SettingsNav(
+        appTitle = "Always On",
+        groups = groups,
+        hero = {
+            HeroCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // prévia: telinha preta com o relógio
+                    Box(
+                        Modifier.size(width = 84.dp, height = 56.dp).clip(RoundedCornerShape(14.dp)).background(Color.Black),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            "Opcional: permitir notificações mostra o aviso \"Always On pronto\" (pode ficar minimizado).",
-                            style = MaterialTheme.typography.bodySmall,
+                            java.text.SimpleDateFormat("HH:mm", java.util.Locale("pt", "BR")).format(java.util.Date()),
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Light,
                         )
-                        FilledTonalButton({ postLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                            Text("Permitir notificações")
-                        }
                     }
-                    Text(
-                        "Se o Android disser \"Configuração restrita\": Informações do app → menu ⋮ → " +
-                            "\"Permitir configurações restritas\", e tente de novo.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-
-            item {
-                Section("Páginas (deslize para o lado)") {
-                    Text(
-                        "Além do relógio, o Always On pode ter outras telas. Deslize para o lado para trocar.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    SwitchRow("Fotos da galeria (slideshow)", cfg.pagePhotos) { v ->
-                        if (v && !photosOn) photosLauncher.launch(PHOTO_PERMISSION)
-                        else Prefs.update { it.copy(pagePhotos = v) }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Always On", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text(
+                            when {
+                                !cfg.enabled -> "Desligado"
+                                !overlayOn -> "Falta a permissão de sobreposição"
+                                else -> "Pronto: apague a tela carregando"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        )
                     }
-                    if (cfg.pagePhotos && !photosOn) {
-                        FilledTonalButton({ photosLauncher.launch(PHOTO_PERMISSION) }) { Text("Permitir acesso às fotos") }
-                    }
-                    SwitchRow("Calendário e próximos compromissos", cfg.pageCalendar) { v ->
-                        if (v && !calendarOn) calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
-                        else Prefs.update { it.copy(pageCalendar = v) }
-                    }
-                    if (cfg.pageCalendar && !calendarOn) {
-                        FilledTonalButton({ calendarLauncher.launch(Manifest.permission.READ_CALENDAR) }) { Text("Permitir acesso à agenda") }
-                    }
-                }
-            }
-
-            item {
-                Section("Opções") {
-                    SwitchRow("Abrir ao apagar a tela carregando", cfg.enabled) { v ->
+                    Switch(checked = cfg.enabled, onCheckedChange = { v ->
                         Prefs.update { it.copy(enabled = v) }
                         if (v) AodService.start(ctx) else ctx.stopService(Intent(ctx, AodService::class.java))
+                    })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ AlwaysOn.show(ctx, manual = true) }) { Text("Ver agora") }
+                    if (!overlayOn) {
+                        FilledTonalButton({
+                            open(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                        }) { Text("Permitir sobreposição") }
                     }
-                    SwitchRow("Controles da música", cfg.media) { v -> Prefs.update { it.copy(media = v) } }
-                    SwitchRow("Ícones das notificações pendentes", cfg.notifIcons) { v -> Prefs.update { it.copy(notifIcons = v) } }
-                    SwitchRow("Mostrar segundos", cfg.seconds) { v -> Prefs.update { it.copy(seconds = v) } }
-                    SwitchRow("Girar sozinho (mesmo com a rotação do celular bloqueada)", cfg.autoRotate) { v ->
-                        Prefs.update { it.copy(autoRotate = v) }
-                    }
-                    SwitchRow("Modo noturno vermelho (22h às 6h)", cfg.nightRed) { v -> Prefs.update { it.copy(nightRed = v) } }
-                    SwitchRow("Fundo ambilight com as cores do álbum", cfg.ambient) { v -> Prefs.update { it.copy(ambient = v) } }
-                    if (cfg.ambient) {
-                        SwitchRow("Ambilight pulsa com a música", cfg.ambientPulse && micOn) { v ->
-                            if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            else Prefs.update { it.copy(ambientPulse = v) }
+                }
+                if (upd is Updater.State.Available) {
+                    Text("🎉 Nova versão disponível — veja em Atualização", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+                if (!ready) Spacer(Modifier.height(0.dp))
+            }
+        },
+        detail = { key ->
+            when (key) {
+                "clock" -> {
+                    item {
+                        Section("Estilo") {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CLOCK_STYLES.forEach { (k, l) ->
+                                    FilterChip(
+                                        selected = cfg.clockStyle == k,
+                                        onClick = { Prefs.update { it.copy(clockStyle = k) } },
+                                        label = { Text(l) },
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            "Para pulsar, o Android pede a permissão de \"Microfone\". Nada é gravado: só o volume do som que está tocando é lido.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
                     }
-                    Text("Estilo do relógio", style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CLOCK_STYLES.forEach { (k, l) ->
-                            FilterChip(
-                                selected = cfg.clockStyle == k,
-                                onClick = { Prefs.update { it.copy(clockStyle = k) } },
-                                label = { Text(l) },
-                            )
+                    item {
+                        Section("Segundos") {
+                            SwitchRow("Mostrar segundos", cfg.seconds) { v -> Prefs.update { it.copy(seconds = v) } }
+                            if (cfg.seconds && cfg.clockStyle != "ANALOG") {
+                                Text("Posição", style = MaterialTheme.typography.labelLarge)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SECONDS_POSITIONS.forEach { (k, l) ->
+                                        FilterChip(
+                                            selected = cfg.secondsPos == k,
+                                            onClick = { Prefs.update { it.copy(secondsPos = k) } },
+                                            label = { Text(l) },
+                                        )
+                                    }
+                                }
+                                LabeledSlider("Tamanho", cfg.secondsScale, 25..100, "%") { v -> Prefs.update { it.copy(secondsScale = v) } }
+                            }
                         }
                     }
-                    if (cfg.seconds && cfg.clockStyle != "ANALOG") {
-                        Text("Posição dos segundos", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SECONDS_POSITIONS.forEach { (k, l) ->
-                                FilterChip(
-                                    selected = cfg.secondsPos == k,
-                                    onClick = { Prefs.update { it.copy(secondsPos = k) } },
-                                    label = { Text(l) },
+                }
+                "look" -> {
+                    item {
+                        Section("Tela") {
+                            LabeledSlider("Brilho", cfg.brightness, 1..40, "%") { v -> Prefs.update { it.copy(brightness = v) } }
+                            SwitchRow("Girar sozinho (mesmo com a rotação do celular bloqueada)", cfg.autoRotate) { v ->
+                                Prefs.update { it.copy(autoRotate = v) }
+                            }
+                            SwitchRow("Modo noturno vermelho (22h às 6h)", cfg.nightRed) { v -> Prefs.update { it.copy(nightRed = v) } }
+                        }
+                    }
+                    item {
+                        Section("Ambilight") {
+                            SwitchRow("Bordas com as cores da capa do álbum", cfg.ambient) { v -> Prefs.update { it.copy(ambient = v) } }
+                            if (cfg.ambient) {
+                                SwitchRow("Pulsar com a música", cfg.ambientPulse && micOn) { v ->
+                                    if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    else Prefs.update { it.copy(ambientPulse = v) }
+                                }
+                                Text(
+                                    "Para pulsar, o Android pede a permissão de \"Microfone\". Nada é gravado: só o volume do som que está tocando é lido.",
+                                    style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                         }
-                        Column {
-                            Row {
-                                Text("Tamanho dos segundos", Modifier.weight(1f))
-                                Text("${cfg.secondsScale}%")
+                    }
+                }
+                "content" -> {
+                    item {
+                        Section("Na tela do relógio") {
+                            SwitchRow("Controles da música", cfg.media) { v -> Prefs.update { it.copy(media = v) } }
+                            SwitchRow("Próximo alarme", cfg.showAlarm) { v -> Prefs.update { it.copy(showAlarm = v) } }
+                            SwitchRow("Ícones das notificações pendentes", cfg.notifIcons) { v -> Prefs.update { it.copy(notifIcons = v) } }
+                        }
+                    }
+                }
+                "pages" -> {
+                    item {
+                        Section("Deslize para o lado para trocar") {
+                            SwitchRow("Fotos da galeria (slideshow)", cfg.pagePhotos) { v ->
+                                if (v && !photosOn) photosLauncher.launch(PHOTO_PERMISSION)
+                                else Prefs.update { it.copy(pagePhotos = v) }
                             }
-                            Slider(
-                                value = cfg.secondsScale.toFloat(),
-                                onValueChange = { v -> Prefs.update { it.copy(secondsScale = v.roundToInt()) } },
-                                valueRange = 25f..100f,
+                            if (cfg.pagePhotos && !photosOn) {
+                                FilledTonalButton({ photosLauncher.launch(PHOTO_PERMISSION) }) { Text("Permitir acesso às fotos") }
+                            }
+                            SwitchRow("Calendário e próximos compromissos", cfg.pageCalendar) { v ->
+                                if (v && !calendarOn) calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
+                                else Prefs.update { it.copy(pageCalendar = v) }
+                            }
+                            if (cfg.pageCalendar && !calendarOn) {
+                                FilledTonalButton({ calendarLauncher.launch(Manifest.permission.READ_CALENDAR) }) { Text("Permitir acesso à agenda") }
+                            }
+                        }
+                    }
+                }
+                "perms" -> {
+                    item {
+                        Section("Necessárias") {
+                            PermRow("Sobrepor a outros apps", "Para abrir sozinho com a tela apagada", overlayOn) {
+                                open(ctx, Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}")))
+                            }
+                            PermRow("Acesso a notificações", "Música e ícones das notificações (o conteúdo não é lido)", notifOn) {
+                                open(ctx, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            }
+                        }
+                    }
+                    item {
+                        Section("Opcionais") {
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                Text("Notificações: mostra o aviso \"Always On pronto\" (pode ficar minimizado).", style = MaterialTheme.typography.bodySmall)
+                                FilledTonalButton({ postLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Permitir notificações") }
+                            }
+                            Text(
+                                "Se o Android disser \"Configuração restrita\": Informações do app → menu ⋮ → \"Permitir configurações restritas\", e tente de novo.",
+                                style = MaterialTheme.typography.bodySmall,
                             )
                         }
                     }
-                    Column {
-                        Row {
-                            Text("Brilho", Modifier.weight(1f))
-                            Text("${cfg.brightness}%")
+                }
+                "update" -> item { Section("Atualização") { UpdateCardContent() } }
+                "help" -> {
+                    item {
+                        Section("Quando aparece") {
+                            Text(
+                                "Ao apagar a tela com o celular carregando. Some ao tirar do carregador ou desbloquear.",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
                         }
-                        Slider(
-                            value = cfg.brightness.toFloat(),
-                            onValueChange = { v -> Prefs.update { it.copy(brightness = v.roundToInt()) } },
-                            valueRange = 1f..40f,
-                        )
                     }
-                    Button({ AlwaysOn.show(ctx, manual = true) }, Modifier.fillMaxWidth()) { Text("Ver agora") }
+                    item {
+                        Section("Gestos") {
+                            Text(
+                                "• Deslize para cima: desbloquear\n" +
+                                    "• Deslize para o lado: trocar de página\n" +
+                                    "• Um toque: aumenta o brilho por alguns segundos\n" +
+                                    "• Dois toques ou botão de ligar: apagar (só volta ao desbloquear ou reconectar)",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            content()
+private fun LabeledSlider(label: String, value: Int, range: IntRange, unit: String, onChange: (Int) -> Unit) {
+    Column {
+        Row {
+            Text(label, Modifier.weight(1f))
+            Text("$value$unit", color = MaterialTheme.colorScheme.primary)
         }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+        )
     }
 }
 
