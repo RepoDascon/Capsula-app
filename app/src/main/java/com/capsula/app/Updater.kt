@@ -1,13 +1,11 @@
 package com.capsula.app
 
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
+import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,10 +20,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.core.content.IntentCompat
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
 import java.io.File
@@ -35,7 +37,7 @@ import kotlin.concurrent.thread
 
 /**
  * Atualização dentro do app: confere a última versão publicada no GitHub, baixa o APK
- * e abre a instalação do Android (que mantém as configurações, pois a assinatura é a mesma).
+ * e abre o instalador do Android com ele (as configurações são mantidas, pois a assinatura é a mesma).
  */
 object Updater {
     private const val API = "https://api.github.com/repos/RepoDascon/Capsula-app/releases/latest"
@@ -49,7 +51,8 @@ object Updater {
         data object UpToDate : State
         data class Available(val release: Release) : State
         data class Downloading(val progress: Float) : State
-        data object Installing : State
+        /** Baixado: falta o usuário confirmar no instalador (ou permitir a instalação). */
+        data class Ready(val version: Int) : State
         data class Failed(val message: String) : State
     }
 
@@ -65,11 +68,27 @@ object Updater {
 
     private fun set(s: State) = main.post { state.value = s }
 
+    private fun apkFile(ctx: Context) = File(File(ctx.cacheDir, "updates").apply { mkdirs() }, "update.apk")
+
+    /** O Android permite que este app instale atualizações? */
+    fun canInstall(ctx: Context) = ctx.packageManager.canRequestPackageInstalls()
+
+    /** Leva à tela "Instalar apps desconhecidos" deste app. */
+    fun openInstallPermission(ctx: Context) {
+        try {
+            ctx.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Exception) {
+        }
+    }
+
     /** Confere se há versão nova (no máximo a cada 30 min, a menos que [force]). */
     fun check(ctx: Context, force: Boolean = false) {
         val now = System.currentTimeMillis()
         val s = state.value
-        if (s is State.Checking || s is State.Downloading || s is State.Installing) return
+        if (s is State.Checking || s is State.Downloading || s is State.Ready) return
         if (!force && now - lastCheck < 30 * 60_000 && s !is State.Idle && s !is State.Failed) return
         lastCheck = now
         val current = currentVersion(ctx)
@@ -100,15 +119,14 @@ object Updater {
         }
     }
 
-    /** Baixa e abre a instalação. */
+    /** Baixa e abre o instalador. */
     fun install(ctx: Context, r: Release) {
         val app = ctx.applicationContext
         set(State.Downloading(0f))
         thread(name = "update-download") {
             try {
-                val dir = File(app.cacheDir, "updates").apply { mkdirs() }
-                dir.listFiles()?.forEach { it.delete() }
-                val file = File(dir, "update.apk")
+                val file = apkFile(app)
+                file.delete()
                 var url = URL(r.url)
                 var c: HttpURLConnection
                 // o GitHub redireciona o download para outro endereço
@@ -147,53 +165,34 @@ object Updater {
                     }
                 }
                 c.disconnect()
-                set(State.Installing)
-                val installer = app.packageManager.packageInstaller
-                val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-                params.setAppPackageName(app.packageName)
-                val id = installer.createSession(params)
-                installer.openSession(id).use { session ->
-                    session.openWrite("update", 0, file.length()).use { out ->
-                        file.inputStream().use { it.copyTo(out) }
-                        session.fsync(out)
-                    }
-                    val pi = PendingIntent.getBroadcast(
-                        app, id, Intent(app, InstallReceiver::class.java),
-                        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    )
-                    session.commit(pi.intentSender)
-                }
+                set(State.Ready(r.version))
+                main.post { openInstaller(app) }
             } catch (e: Exception) {
                 set(State.Failed("Falhou ao baixar: ${e.message ?: e.javaClass.simpleName}"))
             }
         }
     }
 
-    fun onInstallResult(ok: Boolean, message: String?) {
-        set(if (ok) State.UpToDate else State.Failed(message ?: "Instalação cancelada"))
-    }
-}
-
-/** Recebe o resultado da instalação e abre a confirmação do Android quando ela é pedida. */
-class InstallReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                if (confirm != null) {
-                    try {
-                        context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (_: Exception) {
-                        Updater.onInstallResult(false, "Não consegui abrir a instalação")
-                    }
-                }
-            }
-            PackageInstaller.STATUS_SUCCESS -> Updater.onInstallResult(true, null)
-            else -> {
-                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                Updater.onInstallResult(false, "Instalação não concluída" + (msg?.let { ": $it" } ?: ""))
-                Toast.makeText(context, "Atualização não instalada", Toast.LENGTH_SHORT).show()
-            }
+    /** Abre o instalador do Android com o APK baixado (ou a permissão, se faltar). */
+    fun openInstaller(ctx: Context) {
+        val file = apkFile(ctx)
+        if (!file.exists()) {
+            set(State.Failed("Arquivo da atualização não encontrado; baixe de novo"))
+            return
+        }
+        if (!canInstall(ctx)) {
+            openInstallPermission(ctx)
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.updates", file)
+            ctx.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (e: Exception) {
+            set(State.Failed("Não consegui abrir o instalador: ${e.message ?: e.javaClass.simpleName}"))
         }
     }
 }
@@ -204,31 +203,49 @@ fun UpdateCardContent() {
     val ctx = LocalContext.current
     val st by Updater.state.collectAsState()
     LaunchedEffect(Unit) { Updater.check(ctx) }
+    // ao voltar da tela de permissão, reavalia
+    var allowed by remember { mutableStateOf(Updater.canInstall(ctx)) }
+    LifecycleResumeEffect(Unit) {
+        allowed = Updater.canInstall(ctx)
+        onPauseOrDispose { }
+    }
     val current = Updater.currentVersion(ctx)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (val s = st) {
             is Updater.State.Available -> {
                 Text("Nova versão disponível: ${s.release.version} (você tem a $current)")
-                Button({ Updater.install(ctx, s.release) }, Modifier.fillMaxWidth()) { Text("Atualizar agora") }
-                Text(
-                    "Na primeira vez o Android pede para permitir que este app instale atualizações.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                Button({ Updater.install(ctx, s.release) }, Modifier.fillMaxWidth()) { Text("Baixar e instalar") }
             }
             is Updater.State.Downloading -> {
                 Text("Baixando… ${(s.progress * 100).toInt()}%")
                 LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth().height(6.dp))
             }
-            Updater.State.Installing -> Text("Abrindo a instalação…")
+            is Updater.State.Ready -> {
+                Text("Versão ${s.version} baixada.")
+                if (!Updater.canInstall(ctx)) {
+                    Text(
+                        "Falta permitir que este app instale atualizações: ative \"Permitir desta fonte\" e volte aqui.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Button({ Updater.openInstallPermission(ctx) }, Modifier.fillMaxWidth()) { Text("Permitir instalar atualizações") }
+                }
+                Button({ Updater.openInstaller(ctx) }, Modifier.fillMaxWidth()) { Text("Instalar agora") }
+            }
             Updater.State.Checking -> Text("Procurando atualização…")
             Updater.State.UpToDate -> Text("✅ Você está na versão mais recente ($current).")
             is Updater.State.Failed -> Text("⚠️ ${s.message}")
             Updater.State.Idle -> Text("Versão $current")
         }
-        if (st !is Updater.State.Downloading && st !is Updater.State.Installing) {
+        if (st !is Updater.State.Downloading) {
             Row {
                 OutlinedButton({ Updater.check(ctx, force = true) }) { Text("Procurar atualização") }
             }
+        }
+        if (!allowed && st !is Updater.State.Ready) {
+            Text(
+                "Dica: na primeira atualização o Android pede para permitir que este app instale apps.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
