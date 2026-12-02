@@ -79,7 +79,6 @@ object Prefs {
         val old = config.value
         val c = change(old)
         config.value = c
-        if (c.clockStyle != old.clockStyle) app?.let { ClockWidget.refresh(it) }
         sp?.edit()
             ?.putBoolean("enabled", c.enabled)
             ?.putInt("brightness", c.brightness)

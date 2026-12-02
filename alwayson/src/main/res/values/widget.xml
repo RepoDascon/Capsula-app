@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <color name="widget_accent">#FFD0BCFF</color>
-    <color name="widget_text">#FFFFFFFF</color>
-    <color name="widget_soft">#B3FFFFFF</color>
-    <dimen name="widget_radius">24dp</dimen>
-    <string name="widget_clock_desc">Relógio nos estilos do Always On, com a data</string>
-</resources>
