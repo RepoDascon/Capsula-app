@@ -100,6 +100,16 @@ private fun SettingsScreen(tick: Int) {
     val notifOn = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
     val postLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     var micOn by remember(tick) { mutableStateOf(AudioLevel.hasPermission(ctx)) }
+    var photosOn by remember(tick) { mutableStateOf(hasPhotos(ctx)) }
+    var calendarOn by remember(tick) { mutableStateOf(hasCalendar(ctx)) }
+    val photosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        photosOn = ok
+        if (ok) Prefs.update { it.copy(pagePhotos = true) }
+    }
+    val calendarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        calendarOn = ok
+        if (ok) Prefs.update { it.copy(pageCalendar = true) }
+    }
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         micOn = ok
         if (ok) Prefs.update { it.copy(ambientPulse = true) }
@@ -135,6 +145,8 @@ private fun SettingsScreen(tick: Int) {
                 }
             }
 
+            item { Section("Atualização") { UpdateCardContent() } }
+
             item {
                 Section("Permissões") {
                     PermRow("Sobrepor a outros apps", "Necessária para abrir sozinho com a tela apagada", overlayOn) {
@@ -161,12 +173,36 @@ private fun SettingsScreen(tick: Int) {
             }
 
             item {
+                Section("Páginas (deslize para o lado)") {
+                    Text(
+                        "Além do relógio, o Always On pode ter outras telas. Deslize para o lado para trocar.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    SwitchRow("Fotos da galeria (slideshow)", cfg.pagePhotos) { v ->
+                        if (v && !photosOn) photosLauncher.launch(PHOTO_PERMISSION)
+                        else Prefs.update { it.copy(pagePhotos = v) }
+                    }
+                    if (cfg.pagePhotos && !photosOn) {
+                        FilledTonalButton({ photosLauncher.launch(PHOTO_PERMISSION) }) { Text("Permitir acesso às fotos") }
+                    }
+                    SwitchRow("Calendário e próximos compromissos", cfg.pageCalendar) { v ->
+                        if (v && !calendarOn) calendarLauncher.launch(Manifest.permission.READ_CALENDAR)
+                        else Prefs.update { it.copy(pageCalendar = v) }
+                    }
+                    if (cfg.pageCalendar && !calendarOn) {
+                        FilledTonalButton({ calendarLauncher.launch(Manifest.permission.READ_CALENDAR) }) { Text("Permitir acesso à agenda") }
+                    }
+                }
+            }
+
+            item {
                 Section("Opções") {
                     SwitchRow("Abrir ao apagar a tela carregando", cfg.enabled) { v ->
                         Prefs.update { it.copy(enabled = v) }
                         if (v) AodService.start(ctx) else ctx.stopService(Intent(ctx, AodService::class.java))
                     }
                     SwitchRow("Controles da música", cfg.media) { v -> Prefs.update { it.copy(media = v) } }
+                    SwitchRow("Ícones das notificações pendentes", cfg.notifIcons) { v -> Prefs.update { it.copy(notifIcons = v) } }
                     SwitchRow("Mostrar segundos", cfg.seconds) { v -> Prefs.update { it.copy(seconds = v) } }
                     SwitchRow("Girar sozinho (mesmo com a rotação do celular bloqueada)", cfg.autoRotate) { v ->
                         Prefs.update { it.copy(autoRotate = v) }

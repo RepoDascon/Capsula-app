@@ -33,6 +33,11 @@ data class AodConfig(
     val secondsPos: String = "SIDE",
     /** Tamanho dos segundos em % do relógio. */
     val secondsScale: Int = 40,
+    /** Ícones dos apps com notificações pendentes embaixo do relógio. */
+    val notifIcons: Boolean = true,
+    /** Páginas extras (deslizar para o lado). */
+    val pagePhotos: Boolean = true,
+    val pageCalendar: Boolean = true,
     /** Luz ambiente nas bordas com as cores da capa do álbum. */
     val ambient: Boolean = true,
     /** Ambilight pulsa com a batida da música (precisa da permissão de áudio). */
@@ -57,6 +62,9 @@ object Prefs {
             clockStyle = p.getString("clockStyle", "THIN") ?: "THIN",
             secondsPos = p.getString("secondsPos", "SIDE") ?: "SIDE",
             secondsScale = p.getInt("secondsScale", 40),
+            notifIcons = p.getBoolean("notifIcons", true),
+            pagePhotos = p.getBoolean("pagePhotos", true),
+            pageCalendar = p.getBoolean("pageCalendar", true),
             ambient = p.getBoolean("ambient", true),
             ambientPulse = p.getBoolean("ambientPulse", false),
         )
@@ -75,6 +83,9 @@ object Prefs {
             ?.putString("clockStyle", c.clockStyle)
             ?.putString("secondsPos", c.secondsPos)
             ?.putInt("secondsScale", c.secondsScale)
+            ?.putBoolean("notifIcons", c.notifIcons)
+            ?.putBoolean("pagePhotos", c.pagePhotos)
+            ?.putBoolean("pageCalendar", c.pageCalendar)
             ?.putBoolean("ambient", c.ambient)
             ?.putBoolean("ambientPulse", c.ambientPulse)
             ?.apply()

@@ -184,6 +184,8 @@ fun SettingsScreen(tick: Int) {
         ) {
             item { StatusCard(tick, accOn) }
 
+            item { Section("Atualização") { UpdateCardContent() } }
+
             item {
                 Section("Modo de funcionamento") {
                     ChipGroup(

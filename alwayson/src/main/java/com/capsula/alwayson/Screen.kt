@@ -63,7 +63,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -96,6 +99,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
     val media by MediaHub.info.collectAsState()
     val locked by DeviceState.locked.collectAsState()
     val nextAlarm by DeviceState.nextAlarm.collectAsState()
+    val notifApps by Notifs.apps.collectAsState()
 
     // fecha sozinho ao tirar do carregador ou desbloquear
     var wasLocked by remember { mutableStateOf(locked) }
@@ -231,32 +235,95 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
                 Text(date, color = colors.soft, style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(14.dp))
                 chips()
+                if (cfg.notifIcons && notifApps.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        notifApps.forEach { app ->
+                            val img = remember(app.icon) { app.icon?.asImageBitmap() }
+                            if (img != null) {
+                                Image(
+                                    img, null,
+                                    Modifier.size(26.dp).clip(CircleShape),
+                                    alpha = if (night) 0.6f else 0.9f,
+                                    colorFilter = if (night) ColorFilter.tint(colors.fg) else null,
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        Box(Modifier.fillMaxSize().offset(ox, oy)) {
-            if (landscape) {
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.weight(1.15f)) { clockBlock(Alignment.Start) }
-                    Spacer(Modifier.width(28.dp))
-                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                        if (showPlayer && m != null) PlayerCard(m, large = true, night, colors)
-                        else BatteryWidget(batt.level, details.second, details.first, maxH * 0.62f, colors)
+        // páginas: relógio (sempre), fotos e calendário — deslize para o lado
+        val pages = remember(cfg.pagePhotos, cfg.pageCalendar) {
+            buildList {
+                add("CLOCK")
+                if (cfg.pagePhotos) add("PHOTOS")
+                if (cfg.pageCalendar) add("CALENDAR")
+            }
+        }
+        val pager = rememberPagerState { pages.size }
+        val shortTime = remember(now / 60_000) { SimpleDateFormat("HH:mm", br).format(Date(now)) }
+        HorizontalPager(pager, Modifier.fillMaxSize()) { i ->
+            when (pages.getOrNull(i)) {
+                "PHOTOS" -> Box(Modifier.fillMaxSize().offset(ox, oy)) {
+                    PhotosPage(shortTime, date, night, colors.fg)
+                }
+                "CALENDAR" -> Box(Modifier.fillMaxSize().offset(ox, oy)) {
+                    CalendarPage(now, landscape, colors.accent, colors.fg, colors.chip)
+                }
+                else -> {
+                Box(Modifier.fillMaxSize().offset(ox, oy)) {
+                    if (landscape) {
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 28.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.weight(1.15f)) { clockBlock(Alignment.Start) }
+                            Spacer(Modifier.width(28.dp))
+                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                                if (showPlayer && m != null) PlayerCard(m, large = true, night, colors)
+                                else BatteryWidget(batt.level, details.second, details.first, maxH * 0.62f, colors)
+                            }
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 72.dp, bottom = 64.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            clockBlock(Alignment.CenterHorizontally)
+                            Spacer(Modifier.weight(1f))
+                            if (showPlayer && m != null) PlayerCard(m, large = false, night, colors)
+                            else BatteryWidget(batt.level, details.second, details.first, maxW * 0.55f, colors)
+                            Spacer(Modifier.weight(0.4f))
+                        }
                     }
                 }
-            } else {
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 72.dp, bottom = 64.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    clockBlock(Alignment.CenterHorizontally)
-                    Spacer(Modifier.weight(1f))
-                    if (showPlayer && m != null) PlayerCard(m, large = false, night, colors)
-                    else BatteryWidget(batt.level, details.second, details.first, maxW * 0.55f, colors)
-                    Spacer(Modifier.weight(0.4f))
+                }
+            }
+        }
+
+        // pontinhos indicando a página (somem depois de alguns segundos)
+        if (pages.size > 1) {
+            var dots by remember { mutableStateOf(true) }
+            LaunchedEffect(pager.currentPage) {
+                dots = true
+                delay(4000)
+                dots = false
+            }
+            AnimatedVisibility(
+                visible = dots,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 52.dp),
+                enter = fadeIn(),
+                exit = fadeOut(tween(800)),
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(pages.size) { i ->
+                        Box(
+                            Modifier.size(if (i == pager.currentPage) 8.dp else 6.dp).clip(CircleShape)
+                                .background(colors.fg.copy(alpha = if (i == pager.currentPage) 0.9f else 0.35f))
+                        )
+                    }
                 }
             }
         }

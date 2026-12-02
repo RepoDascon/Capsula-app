@@ -10,7 +10,10 @@ import android.media.session.PlaybackState
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.app.Notification
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.flow.MutableStateFlow
 
 data class MediaInfo(
@@ -21,12 +24,58 @@ data class MediaInfo(
     val duration: Long,
 )
 
+/** App com notificação pendente: ícone para mostrar embaixo do relógio. */
+data class NotifApp(val pkg: String, val icon: Bitmap?)
+
+/** Apps com notificações não lidas (só os ícones; o conteúdo não é lido nem guardado). */
+object Notifs {
+    val apps = MutableStateFlow<List<NotifApp>>(emptyList())
+}
+
 /**
- * Só existe para o Android liberar o acesso ao player de música (o app não lê as notificações).
+ * Libera o acesso ao player de música e sabe quais apps têm notificações pendentes
+ * (só para mostrar os ícones; o texto das notificações não é usado).
  */
 class MediaListener : NotificationListenerService() {
+    private val icons = HashMap<String, Bitmap?>()
+
     override fun onListenerConnected() {
         MediaHub.attach(this)
+        refresh()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) = refresh()
+    override fun onNotificationRemoved(sbn: StatusBarNotification) = refresh()
+
+    private fun refresh() {
+        val list = try {
+            activeNotifications.orEmpty()
+        } catch (_: Exception) {
+            return
+        }
+        val pkgs = list.asSequence()
+            .filter { it.packageName != packageName && !it.isOngoing }
+            .filter {
+                when (it.notification?.category) {
+                    Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_SERVICE,
+                    Notification.CATEGORY_PROGRESS, Notification.CATEGORY_SYSTEM -> false
+                    else -> true
+                }
+            }
+            .sortedByDescending { it.postTime }
+            .map { it.packageName }
+            .distinct()
+            .take(8)
+            .toList()
+        Notifs.apps.value = pkgs.map { p ->
+            NotifApp(p, icons.getOrPut(p) {
+                try {
+                    packageManager.getApplicationIcon(p).toBitmap(72, 72)
+                } catch (_: Exception) {
+                    null
+                }
+            })
+        }
     }
 }
 
