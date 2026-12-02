@@ -770,47 +770,22 @@ private fun StatusCard(tick: Int, accOn: Boolean) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChipGroup(label: String, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    Text(label, style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (k, l) ->
-            FilterChip(selected = selected == k, onClick = { onSelect(k) }, label = { Text(l) })
-        }
-    }
+    ChipsItem(label, options, selected, onSelect)
 }
 
 @Composable
 private fun PermRow(title: String, sub: String, ok: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            Text(title)
-            Text(sub, style = MaterialTheme.typography.bodySmall)
-        }
-        if (ok) Icon(Icons.Filled.CheckCircle, "Ativo", tint = MaterialTheme.colorScheme.primary)
-        else FilledTonalButton(onClick) { Text("Ativar") }
-    }
+    PermItem(title, sub, ok, onClick)
 }
 
 @Composable
 private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = value, onCheckedChange = onChange)
-    }
+    SwitchItem(label, value, onChange = onChange)
 }
 
 @Composable
 private fun NumSlider(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
-    Column {
-        Row {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Text("$value", style = MaterialTheme.typography.bodyMedium)
-        }
-        Slider(
-            value = value.toFloat(),
-            onValueChange = { onChange(it.roundToInt()) },
-            valueRange = range.first.toFloat()..range.last.toFloat(),
-        )
-    }
+    SliderItem(label, value, range, onChange = onChange)
 }
 
 @Composable
@@ -819,10 +794,10 @@ private fun GestureRow(label: String, action: String, app: String, onAction: (St
     var open by remember { mutableStateOf(false) }
     val current = Action.of(action)
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f))
+        Row(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Box {
-                OutlinedButton({ open = true }) { Text(current.label) }
+                SelectorButton(current.label) { open = true }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     Action.entries.forEach { a ->
                         DropdownMenuItem(text = { Text(a.label) }, onClick = {

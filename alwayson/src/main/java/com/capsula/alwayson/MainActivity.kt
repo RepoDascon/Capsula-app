@@ -212,31 +212,14 @@ private fun SettingsScreen(tick: Int) {
                 "clock" -> {
                     item {
                         Section("Estilo") {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CLOCK_STYLES.forEach { (k, l) ->
-                                    FilterChip(
-                                        selected = cfg.clockStyle == k,
-                                        onClick = { Prefs.update { it.copy(clockStyle = k) } },
-                                        label = { Text(l) },
-                                    )
-                                }
-                            }
+                            ChipsItem("Escolha o visual do relógio", CLOCK_STYLES, cfg.clockStyle) { k -> Prefs.update { it.copy(clockStyle = k) } }
                         }
                     }
                     item {
                         Section("Segundos") {
                             SwitchRow("Mostrar segundos", cfg.seconds) { v -> Prefs.update { it.copy(seconds = v) } }
                             if (cfg.seconds && cfg.clockStyle != "ANALOG") {
-                                Text("Posição", style = MaterialTheme.typography.labelLarge)
-                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    SECONDS_POSITIONS.forEach { (k, l) ->
-                                        FilterChip(
-                                            selected = cfg.secondsPos == k,
-                                            onClick = { Prefs.update { it.copy(secondsPos = k) } },
-                                            label = { Text(l) },
-                                        )
-                                    }
-                                }
+                                ChipsItem("Posição", SECONDS_POSITIONS, cfg.secondsPos) { k -> Prefs.update { it.copy(secondsPos = k) } }
                                 LabeledSlider("Tamanho", cfg.secondsScale, 25..100, "%") { v -> Prefs.update { it.copy(secondsScale = v) } }
                             }
                         }
@@ -350,35 +333,15 @@ private fun SettingsScreen(tick: Int) {
 
 @Composable
 private fun LabeledSlider(label: String, value: Int, range: IntRange, unit: String, onChange: (Int) -> Unit) {
-    Column {
-        Row {
-            Text(label, Modifier.weight(1f))
-            Text("$value$unit", color = MaterialTheme.colorScheme.primary)
-        }
-        Slider(
-            value = value.toFloat(),
-            onValueChange = { onChange(it.roundToInt()) },
-            valueRange = range.first.toFloat()..range.last.toFloat(),
-        )
-    }
+    SliderItem(label, value, range, unit, onChange)
 }
 
 @Composable
 private fun PermRow(title: String, sub: String, ok: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            Text(title)
-            Text(sub, style = MaterialTheme.typography.bodySmall)
-        }
-        if (ok) Icon(Icons.Filled.CheckCircle, "Ativo", tint = MaterialTheme.colorScheme.primary)
-        else FilledTonalButton(onClick) { Text("Ativar") }
-    }
+    PermItem(title, sub, ok, onClick)
 }
 
 @Composable
 private fun SwitchRow(label: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked = value, onCheckedChange = onChange)
-    }
+    SwitchItem(label, value, onChange = onChange)
 }
