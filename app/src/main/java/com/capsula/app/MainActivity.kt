@@ -197,9 +197,9 @@ fun SettingsScreen(tick: Int) {
             SettingsPage("extras", "Cápsulas extras", "Até duas cápsulas pequenas ao lado", Icons.Filled.Widgets, 0),
         )),
         SettingsGroup("O que aparece", listOf(
-            SettingsPage("show", "Avisos e notificações", "Música, notificações, carga, fones e testes", Icons.Filled.Visibility, 1),
+            SettingsPage("show", "Avisos e notificações", "Música, alarme, notificações, carga, fones e testes", Icons.Filled.Visibility, 1),
             SettingsPage("music", "Música", "Letra sincronizada e barra de volume", Icons.Filled.MusicNote, 1),
-            SettingsPage("live", "Atividades ao vivo", "Pedidos, corridas, navegação e próximo alarme", Icons.Filled.DeliveryDining, 1),
+            SettingsPage("live", "Atividades ao vivo", "Pedidos, corridas e navegação", Icons.Filled.DeliveryDining, 1),
             SettingsPage("system", "Avisos do sistema", "Bloqueio, silencioso, conexões e internet", Icons.Filled.NotificationsActive, 1),
         )),
         SettingsGroup("Interação", listOf(
@@ -337,6 +337,7 @@ fun SettingsScreen(tick: Int) {
                     item {
                         Section("O que mostrar") {
                             SwitchRow("Música tocando", cfg.showMedia) { v -> Prefs.update { it.copy(showMedia = v) } }
+                            SwitchRow("Próximo alarme (à noite, das 21h às 6h)", cfg.showNextAlarm) { v -> Prefs.update { it.copy(showNextAlarm = v) } }
                             SwitchRow("Pop-up de notificações", cfg.showNotifications) { v -> Prefs.update { it.copy(showNotifications = v) } }
                             SwitchRow("Aviso de carregamento", cfg.showCharging) { v -> Prefs.update { it.copy(showCharging = v) } }
                             SwitchRow("Bateria dos fones ao conectar", cfg.showDevices) { v -> Prefs.update { it.copy(showDevices = v) } }
@@ -400,7 +401,6 @@ fun SettingsScreen(tick: Int) {
                         Section("Atividades ao vivo") {
                             SwitchRow("Pedidos, corridas e navegação", cfg.liveEnabled) { v -> Prefs.update { it.copy(liveEnabled = v) } }
                             SwitchRow("Duas atividades ao mesmo tempo", cfg.split) { v -> Prefs.update { it.copy(split = v) } }
-                            SwitchRow("Próximo alarme à noite", cfg.showNextAlarm) { v -> Prefs.update { it.copy(showNextAlarm = v) } }
                             Text("Apps acompanhados", style = MaterialTheme.typography.labelLarge)
                             cfg.liveApps.forEach { pkg ->
                                 val info = remember(pkg) { AppInfo.load(ctx, pkg) }
