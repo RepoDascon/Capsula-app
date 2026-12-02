@@ -276,22 +276,6 @@ class CapsuleHost(
 
         scope.launch { Prefs.config.collect { applyExtras(it) } }
 
-        // widgets da tela inicial acompanham as mudanças (com um pequeno atraso para agrupar)
-        scope.launch {
-            combine(Bus.battery, BudsBattery.levels, BtHub.devices) { a, b, c -> Triple(a, b, c) }
-                .collectLatest {
-                    delay(1200)
-                    WidgetUpdater.battery(this@CapsuleHost)
-                    WidgetUpdater.noise(this@CapsuleHost)
-                }
-        }
-        scope.launch {
-            MediaHub.info.collectLatest {
-                delay(500)
-                WidgetUpdater.music(this@CapsuleHost)
-            }
-        }
-
         scope.launch {
             combine(Prefs.config, env, Clock.ringing) { c, _, ringing -> c to ringing }
                 .collect { (c, ringing) -> applyConfig(c, ringing) }
