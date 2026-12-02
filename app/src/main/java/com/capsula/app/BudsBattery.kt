@@ -156,7 +156,8 @@ object BudsBattery {
     /** Troca o modo de ruído. Atualiza a tela na hora e confirma pelo canal da Samsung. */
     fun setNoise(ctx: Context, mode: Int) {
         val addr = currentAddress() ?: return
-        levels.value[addr]?.let { levels.value = levels.value + (addr to it.copy(noise = mode)) }
+        val cur = levels.value[addr] ?: BudsLevels(-1, -1, -1, 0, 0, System.currentTimeMillis())
+        levels.value = levels.value + (addr to cur.copy(noise = mode))
         val app = ctx.applicationContext
         thread(name = "buds-noise") {
             // espera uma leitura em andamento terminar (o canal aceita uma conexão por vez)
