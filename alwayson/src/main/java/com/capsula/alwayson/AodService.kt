@@ -50,7 +50,11 @@ class AodService : Service() {
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val was = DeviceState.battery.value.charging
                     DeviceState.fromIntent(i)
-                    if (!firstBattery && !was && DeviceState.battery.value.charging) AlwaysOn.onPlugged()
+                    if (!firstBattery && !was && DeviceState.battery.value.charging) {
+                        AlwaysOn.onPlugged()
+                        // abre na hora ao conectar, se a tela estiver apagada ou bloqueada
+                        AlwaysOn.onChargerConnected(c)
+                    }
                     firstBattery = false
                 }
                 AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> DeviceState.readAlarm(c)

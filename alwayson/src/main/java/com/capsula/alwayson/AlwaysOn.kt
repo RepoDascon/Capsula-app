@@ -119,6 +119,27 @@ object AlwaysOn {
         suppressed = false
     }
 
+    /**
+     * Carregador conectado: se a tela estiver apagada ou na tela de bloqueio, abre já
+     * (sem esperar a animação de carga da Samsung terminar e a tela apagar).
+     * Com o celular desbloqueado e em uso, não interrompe.
+     */
+    fun onChargerConnected(ctx: Context) {
+        val c = Prefs.config.value
+        if (!c.enabled || active.value) return
+        val screenOn = try {
+            ctx.getSystemService(android.os.PowerManager::class.java).isInteractive
+        } catch (_: Exception) {
+            true
+        }
+        val locked = try {
+            ctx.getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        } catch (_: Exception) {
+            false
+        }
+        if (!screenOn || locked) show(ctx, fast = true)
+    }
+
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private var lastLaunch = 0L
 
@@ -127,7 +148,7 @@ object AlwaysOn {
      * tela de bloqueio), e só uma abertura acontece a cada poucos segundos — evita piscadas.
      * [manual] = aberto pelo botão "Ver agora" (não exige carregador).
      */
-    fun show(ctx: Context, manual: Boolean = false) {
+    fun show(ctx: Context, manual: Boolean = false, fast: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!manual && now - lastLaunch < 5000) return
         lastLaunch = now
@@ -143,7 +164,12 @@ object AlwaysOn {
             }
         }
         // espera o Android terminar de apagar a tela antes de acender de novo
-        if (manual) launch() else handler.postDelayed(launch, 500)
+        // espera um instante para o Android terminar de apagar a tela antes de acender de novo
+        when {
+            manual -> launch()
+            fast -> handler.postDelayed(launch, 150)
+            else -> handler.postDelayed(launch, 250)
+        }
     }
 }
 
