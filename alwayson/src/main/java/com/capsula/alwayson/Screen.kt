@@ -100,6 +100,14 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
     val locked by DeviceState.locked.collectAsState()
     val nextAlarm by DeviceState.nextAlarm.collectAsState()
     val notifApps by Notifs.apps.collectAsState()
+    val weather by Weather.now.collectAsState()
+    // clima: atualiza ao abrir e a cada 30 min enquanto estiver aberto
+    LaunchedEffect(cfg.weather, cfg.weatherCity) {
+        while (cfg.weather) {
+            Weather.refresh(ctx)
+            delay(30 * 60_000L)
+        }
+    }
 
     // fecha sozinho ao tirar do carregador ou desbloquear
     var wasLocked by remember { mutableStateOf(locked) }
@@ -237,6 +245,20 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
             Column(horizontalAlignment = align) {
                 ClockView(cfg, now, colors.accent, clockSize, analogSize, align)
                 Text(date, color = colors.soft, style = MaterialTheme.typography.titleLarge)
+                val w = weather
+                if (cfg.weather && w != null) {
+                    val (wIcon, wLabel) = weatherLook(w.code, w.isDay)
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(wIcon, null, Modifier.size(22.dp), tint = colors.soft)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "${w.temp}° · $wLabel · ${w.max}°/${w.min}°",
+                            color = colors.soft,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
                 chips()
                 if (cfg.notifIcons && notifApps.isNotEmpty()) {

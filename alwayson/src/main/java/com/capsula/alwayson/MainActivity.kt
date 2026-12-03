@@ -71,6 +71,8 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Check
@@ -274,6 +276,11 @@ private fun SettingsScreen(tick: Int) {
                         }
                     }
                     item {
+                        Section("Clima") {
+                            WeatherSettings(cfg)
+                        }
+                    }
+                    item {
                         Section("Páginas extras (deslize para o lado)") {
                             SwitchRow("Fotos da galeria (slideshow)", cfg.pagePhotos) { v ->
                                 if (v && !photosOn) photosLauncher.launch(PHOTO_PERMISSION)
@@ -440,5 +447,68 @@ private fun Swatch(brush: Brush, selected: Boolean, name: String, onClick: () ->
         contentAlignment = Alignment.Center,
     ) {
         if (selected) Icon(Icons.Filled.Check, name, Modifier.size(18.dp), tint = Color.Black.copy(alpha = 0.75f))
+    }
+}
+
+
+/** Clima: ligar, usar a localização aproximada ou digitar a cidade. */
+@Composable
+private fun WeatherSettings(cfg: AodConfig) {
+    val ctx = LocalContext.current
+    var locOn by remember { mutableStateOf(Weather.hasLocation(ctx)) }
+    val w by Weather.now.collectAsState()
+    val problem by Weather.problem.collectAsState()
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        locOn = ok
+        if (ok) Weather.refresh(ctx, force = true)
+    }
+    var city by remember(cfg.weatherCity) { mutableStateOf(cfg.weatherCity) }
+    SwitchItem("Mostrar o clima embaixo da data", cfg.weather) { v ->
+        Prefs.update { it.copy(weather = v) }
+        if (v) Weather.refresh(ctx, force = true)
+    }
+    if (!cfg.weather) return
+    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        w?.let {
+            val (icon, label) = weatherLook(it.code, it.isDay)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "${it.temp}° · $label" + if (it.place.isNotBlank()) " · ${it.place}" else "",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+        problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        if (cfg.weatherCity.isBlank() && !locOn) {
+            FilledTonalButton({ locLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }) {
+                Text("Usar minha localização aproximada")
+            }
+        }
+        OutlinedTextField(
+            city, { city = it },
+            Modifier.fillMaxWidth(),
+            label = { Text("Cidade (opcional)") },
+            placeholder = { Text("Vazio = localização do celular") },
+            singleLine = true,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilledTonalButton({
+                Prefs.update { it.copy(weatherCity = city.trim()) }
+                Weather.refresh(ctx, force = true)
+            }) { Text("Salvar e atualizar") }
+            if (cfg.weatherCity.isNotBlank()) {
+                TextButton({
+                    city = ""
+                    Prefs.update { it.copy(weatherCity = "") }
+                    Weather.refresh(ctx, force = true)
+                }) { Text("Usar localização") }
+            }
+        }
+        Text(
+            "Dados do Open-Meteo (gratuito). Atualiza só quando o Always On está aberto, no máximo a cada 30 minutos.",
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

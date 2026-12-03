@@ -48,6 +48,10 @@ data class AodConfig(
     val clockColor: String = "SYSTEM",
     /** Tom (0..360) da cor personalizada. */
     val clockHue: Int = 200,
+    /** Mostrar o clima embaixo da data. */
+    val weather: Boolean = true,
+    /** Cidade digitada; vazio = usar a localização aproximada do celular. */
+    val weatherCity: String = "",
 )
 
 object Prefs {
@@ -78,6 +82,8 @@ object Prefs {
             ambientPulse = p.getBoolean("ambientPulse", false),
             clockColor = p.getString("clockColor", "SYSTEM") ?: "SYSTEM",
             clockHue = p.getInt("clockHue", 200),
+            weather = p.getBoolean("weather", true),
+            weatherCity = p.getString("weatherCity", "") ?: "",
         )
     }
 
@@ -103,6 +109,8 @@ object Prefs {
             ?.putBoolean("ambientPulse", c.ambientPulse)
             ?.putString("clockColor", c.clockColor)
             ?.putInt("clockHue", c.clockHue)
+            ?.putBoolean("weather", c.weather)
+            ?.putString("weatherCity", c.weatherCity)
             ?.apply()
     }
 }
