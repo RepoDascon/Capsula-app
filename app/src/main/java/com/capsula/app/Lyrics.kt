@@ -49,7 +49,10 @@ object Lyrics {
             } catch (_: Throwable) {
                 null
             }
-            synchronized(cache) { cache[key] = result }
+            synchronized(cache) {
+                if (cache.size > 40) cache.clear()
+                cache[key] = result
+            }
             if (currentKey == key) lines.value = result
         }
     }

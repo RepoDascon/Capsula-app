@@ -146,12 +146,16 @@ private fun SettingsScreen(tick: Int) {
     val groups = listOf(
         SettingsGroup("Tela", listOf(
             SettingsPage("clock", "Relógio", "$styleName · ${clockColorName(cfg)}" + if (cfg.seconds) " · segundos" else "", Icons.Filled.Schedule, 0),
-            SettingsPage("look", "Aparência", "Brilho ${cfg.brightness}% · " + (if (cfg.ambient) "ambilight" else "sem ambilight") + (if (cfg.nightRed) " · noturno vermelho" else ""), Icons.Filled.Palette, 0),
-            SettingsPage("content", "O que mostrar", "Música, próximo alarme e notificações", Icons.Filled.Dashboard, 1),
-            SettingsPage("pages", "Páginas", listOfNotNull("Relógio", if (cfg.pagePhotos) "Fotos" else null, if (cfg.pageCalendar) "Calendário" else null).joinToString(" · "), Icons.Filled.ViewCarousel, 1),
+            SettingsPage(
+                "look", "Tela e conteúdo",
+                "Brilho ${cfg.brightness}%" + (if (cfg.ambient) " · ambilight" else "") +
+                    listOfNotNull(if (cfg.pagePhotos) "fotos" else null, if (cfg.pageCalendar) "calendário" else null)
+                        .joinToString("") { " · $it" },
+                Icons.Filled.Palette, 0,
+            ),
         )),
         SettingsGroup("Sistema", listOf(
-            SettingsPage("perms", "Permissões", if (overlayOn && notifOn) "Tudo pronto" else "Falta permitir algo", Icons.Filled.Shield, 2),
+            SettingsPage("perms", "Permissões e ajuda", if (overlayOn && notifOn) "Tudo pronto · gestos e quando aparece" else "Falta permitir algo", Icons.Filled.Shield, 2),
             SettingsPage(
                 "update", "Atualização",
                 when (val u = upd) {
@@ -161,7 +165,6 @@ private fun SettingsScreen(tick: Int) {
                 },
                 Icons.Filled.SystemUpdate, 2,
             ),
-            SettingsPage("help", "Como funciona", "Gestos e quando aparece", Icons.AutoMirrored.Filled.HelpOutline, 2),
         )),
     )
 
@@ -263,19 +266,15 @@ private fun SettingsScreen(tick: Int) {
                             }
                         }
                     }
-                }
-                "content" -> {
                     item {
-                        Section("Na tela do relógio") {
+                        Section("O que mostrar") {
                             SwitchRow("Controles da música", cfg.media) { v -> Prefs.update { it.copy(media = v) } }
                             SwitchRow("Próximo alarme", cfg.showAlarm) { v -> Prefs.update { it.copy(showAlarm = v) } }
                             SwitchRow("Ícones das notificações pendentes", cfg.notifIcons) { v -> Prefs.update { it.copy(notifIcons = v) } }
                         }
                     }
-                }
-                "pages" -> {
                     item {
-                        Section("Deslize para o lado para trocar") {
+                        Section("Páginas extras (deslize para o lado)") {
                             SwitchRow("Fotos da galeria (slideshow)", cfg.pagePhotos) { v ->
                                 if (v && !photosOn) photosLauncher.launch(PHOTO_PERMISSION)
                                 else Prefs.update { it.copy(pagePhotos = v) }
@@ -316,9 +315,6 @@ private fun SettingsScreen(tick: Int) {
                             )
                         }
                     }
-                }
-                "update" -> item { Section("Atualização") { UpdateCardContent() } }
-                "help" -> {
                     item {
                         Section("Quando aparece") {
                             Text(
@@ -339,6 +335,8 @@ private fun SettingsScreen(tick: Int) {
                         }
                     }
                 }
+                "update" -> item { Section("Atualização") { UpdateCardContent() } }
+
             }
         },
     )

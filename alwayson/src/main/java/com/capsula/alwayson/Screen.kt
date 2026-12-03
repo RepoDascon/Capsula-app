@@ -122,7 +122,9 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
     val night = cfg.nightRed && (hour >= 22 || hour < 6)
 
     val primary = MaterialTheme.colorScheme.primary
-    val albumMain = remember(media?.art) { albumPalette(media?.art)?.firstOrNull() }
+    // cores da capa calculadas uma vez por música (servem ao relógio e ao ambilight)
+    val albumColors = remember(media?.art) { albumPalette(media?.art) }
+    val albumMain = albumColors?.firstOrNull()
     val clockColor = resolveClockColor(cfg, primary, if (media != null) albumMain else null)
     val accent by animateColorAsState(if (night) NightRed else clockColor, tween(1500), label = "accent")
     val fg by animateColorAsState(if (night) NightRed else Color.White, tween(1500), label = "fg")
@@ -196,7 +198,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
             },
     ) {
         // fundo ambilight com as cores da capa (desligado no modo noturno)
-        val ambientColors = remember(m?.art) { albumPalette(m?.art) }
+        val ambientColors = albumColors
         if (cfg.ambient && !night && m != null && ambientColors != null) {
             AmbientBackground(ambientColors, m.playing, cfg.ambientPulse)
         }

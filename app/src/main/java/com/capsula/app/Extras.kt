@@ -107,6 +107,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlin.random.Random
 
 // ---------- iluminação nas bordas ----------
@@ -407,6 +408,7 @@ fun IdleEyes(widthDp: Int, heightDp: Int) {
     var lookX by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
         while (true) {
+            Sys.screenOn.first { it }
             delay(Random.nextLong(2200, 5200))
             blink = true
             delay(130)

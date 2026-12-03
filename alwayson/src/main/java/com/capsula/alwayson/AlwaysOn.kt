@@ -239,9 +239,29 @@ class AlwaysOnActivity : ComponentActivity() {
         AlwaysOn.active.value = true
     }
 
+    private var visible = false
+    private val closer = android.os.Handler(android.os.Looper.getMainLooper())
+    private val closeIfHidden = Runnable { if (!visible && !isFinishing) finish() }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        closer.removeCallbacks(closeIfHidden)
+    }
+
     override fun onStop() {
         super.onStop()
+        visible = false
         AlwaysOn.onClosed()
+        // apagou a tela ou saiu: fecha de vez depois de um instante, para nada continuar
+        // rodando escondido (relógio, ambilight, leitura do som). O instante evita fechar
+        // numa troca rápida do Android ao acender a tela; ao girar a tela, só é recriada.
+        if (!isChangingConfigurations) closer.postDelayed(closeIfHidden, 3000)
+    }
+
+    override fun onDestroy() {
+        closer.removeCallbacks(closeIfHidden)
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

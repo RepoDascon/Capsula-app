@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -190,26 +192,22 @@ fun SettingsScreen(tick: Int) {
     val running = CapsuleHost.instance != null
     val reason by Bus.hideReason.collectAsState()
     val upd by Updater.state.collectAsState()
+    val sideSummary = listOf(cfg.sideLeft, cfg.sideRight).map { SideType.of(it) }.filter { it != SideType.NONE }
+        .joinToString(" · ") { it.label }.ifEmpty { "Nada (só a cápsula)" }
     val groups = listOf(
         SettingsGroup("Cápsula", listOf(
-            SettingsPage("look", "Aparência", "Formato, fundo, borda, cores e cápsula parada", Icons.Filled.Palette, 0),
-            SettingsPage("position", "Posição e tamanho", "Encaixe na câmera, largura e altura", Icons.Filled.OpenWith, 0),
-            SettingsPage("extras", "Cápsulas extras", "Até duas cápsulas pequenas ao lado", Icons.Filled.Widgets, 0),
+            SettingsPage("look", "Aparência e posição", "Encaixe na câmera, formato, cores e efeitos", Icons.Filled.Palette, 0),
+            SettingsPage("sides", "Ao lado da câmera", sideSummary, Icons.Filled.Widgets, 0),
         )),
         SettingsGroup("O que aparece", listOf(
-            SettingsPage("show", "Avisos e notificações", "Música, alarme, notificações, carga, fones e testes", Icons.Filled.Visibility, 1),
-            SettingsPage("music", "Música", "Letra sincronizada e barra de volume", Icons.Filled.MusicNote, 1),
-            SettingsPage("live", "Atividades ao vivo", "Pedidos, corridas e navegação", Icons.Filled.DeliveryDining, 1),
-            SettingsPage("system", "Avisos do sistema", "Bloqueio, silencioso, conexões e internet", Icons.Filled.NotificationsActive, 1),
+            SettingsPage("show", "Avisos", "Notificações, música, bateria e sistema", Icons.Filled.NotificationsActive, 1),
+            SettingsPage("live", "Atividades ao vivo", if (cfg.liveEnabled) "Pedidos, corridas e navegação" else "Desligadas", Icons.Filled.DeliveryDining, 1),
         )),
         SettingsGroup("Interação", listOf(
             SettingsPage("gestures", "Gestos", "Toques e deslizes na cápsula", Icons.Filled.TouchApp, 2),
             SettingsPage("shortcuts", "Atalhos e códigos", "Apps no painel, QR Codes e códigos de barras", Icons.Filled.Apps, 2),
             SettingsPage("auto", "Automações", if (cfg.rules.isEmpty()) "Nenhuma regra" else "${cfg.rules.size} regra(s)", Icons.Filled.AutoAwesome, 2),
-        )),
-        SettingsGroup("Comportamento", listOf(
-            SettingsPage("hide", "Ocultar automaticamente", "Tela cheia, jogos e apps escolhidos", Icons.Filled.VisibilityOff, 0),
-            SettingsPage("privacy", "Privacidade", "Notificações com o celular bloqueado", Icons.Filled.Lock, 0),
+            SettingsPage("hide", "Ocultar automaticamente", "Tela cheia, jogos e apps escolhidos", Icons.Filled.VisibilityOff, 2),
         )),
         SettingsGroup("Sistema", listOf(
             SettingsPage("mode", "Modo e permissões", if (cfg.overlayMode) "Sobreposição (compatível com bancos)" else "Acessibilidade (completo)", Icons.Filled.Tune, 1),
@@ -222,7 +220,7 @@ fun SettingsScreen(tick: Int) {
                 },
                 Icons.Filled.SystemUpdate, 1,
             ),
-            SettingsPage("status", "Status e diagnóstico", "Bateria lida, fones, erros e testes", Icons.Filled.Info, 1),
+            SettingsPage("status", "Status e testes", "Diagnóstico, fones e avisos de teste", Icons.Filled.Info, 1),
         )),
     )
 
@@ -271,7 +269,19 @@ fun SettingsScreen(tick: Int) {
             when (key) {
                 "look" -> {
                     item {
-                        Section("Aparência") {
+                        Section("Encaixe") {
+                            Button({ calibrate(ctx, view) }, Modifier.fillMaxWidth()) { Text("Encaixar na câmera automaticamente") }
+                            Expandable("Ajuste fino da posição e do tamanho") {
+                                NumSlider("Horizontal", cfg.offsetX, -300..300) { v -> Prefs.update { it.copy(offsetX = v) } }
+                                NumSlider("Vertical", cfg.offsetY, -40..300) { v -> Prefs.update { it.copy(offsetY = v) } }
+                                NumSlider("Largura", cfg.width, 30..300) { v -> Prefs.update { it.copy(width = v) } }
+                                NumSlider("Altura", cfg.height, 20..90) { v -> Prefs.update { it.copy(height = v) } }
+                                NumSlider("Largura do painel aberto", cfg.expandedWidth, 260..440) { v -> Prefs.update { it.copy(expandedWidth = v) } }
+                            }
+                        }
+                    }
+                    item {
+                        Section("Visual") {
                             ChipGroup(
                                 "Formato",
                                 listOf("PILL" to "Cápsula", "CIRCLE" to "Círculo", "ROUNDED" to "Arredondado"),
@@ -287,112 +297,73 @@ fun SettingsScreen(tick: Int) {
                                 listOf("NONE" to "Nenhuma", "YOU" to "Material You", "ALBUM" to "Cor do álbum", "RAINBOW" to "Arco-íris"),
                                 cfg.border,
                             ) { k -> Prefs.update { it.copy(border = k) } }
-                            ChipGroup(
-                                "Cápsula parada",
-                                listOf("NONE" to "Lisa", "EYES" to "Olhos animados"),
-                                cfg.idleDecor,
-                            ) { k -> Prefs.update { it.copy(idleDecor = k) } }
-                            SwitchRow("Iluminação nas bordas ao chegar notificação", cfg.edgeLighting) { v -> Prefs.update { it.copy(edgeLighting = v) } }
                             SwitchRow("Cor acompanha a capa do álbum", cfg.albumColor) { v -> Prefs.update { it.copy(albumColor = v) } }
-                            SwitchRow("Barras reagem ao som", cfg.realVisualizer && micOn) { v ->
-                                if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                else Prefs.update { it.copy(realVisualizer = v) }
+                        }
+                    }
+                    item {
+                        Section("Efeitos") {
+                            SwitchRow("Iluminação nas bordas ao chegar notificação", cfg.edgeLighting) { v -> Prefs.update { it.copy(edgeLighting = v) } }
+                            SwitchRow("Olhos animados com a cápsula parada", cfg.idleDecor == "EYES") { v ->
+                                Prefs.update { it.copy(idleDecor = if (v) "EYES" else "NONE") }
                             }
                         }
                     }
                 }
-                "position" -> {
+                "sides" -> {
                     item {
-                        Section("Posição e tamanho") {
-                            SwitchRow("Mostrar cápsula", cfg.enabled) { v -> Prefs.update { it.copy(enabled = v) } }
-                            Button({ calibrate(ctx, view) }, Modifier.fillMaxWidth()) { Text("Encaixar na câmera automaticamente") }
-                            NumSlider("Horizontal", cfg.offsetX, -300..300) { v -> Prefs.update { it.copy(offsetX = v) } }
-                            NumSlider("Vertical", cfg.offsetY, -40..300) { v -> Prefs.update { it.copy(offsetY = v) } }
-                            NumSlider("Largura", cfg.width, 30..300) { v -> Prefs.update { it.copy(width = v) } }
-                            NumSlider("Altura", cfg.height, 20..90) { v -> Prefs.update { it.copy(height = v) } }
-                            NumSlider("Largura do painel aberto", cfg.expandedWidth, 260..440) { v -> Prefs.update { it.copy(expandedWidth = v) } }
-                        }
-                    }
-                }
-                "extras" -> {
-                    item {
-                        Section("Cápsulas extras") {
+                        Section("Ao lado da câmera") {
                             Text(
-                                "Até duas cápsulas pequenas ao lado da principal. Ajuste a posição para não cobrir o relógio e os ícones.",
+                                "Com a cápsula parada, mostra uma informação de cada lado da câmera, dentro da própria cápsula. " +
+                                    "Avisos, música e timer continuam aparecendo por cima normalmente.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
-                            val types = ExtraType.entries.map { it.name to it.label }
-                            ChipGroup("Cápsula da esquerda", types, cfg.extra1) { k -> Prefs.update { it.copy(extra1 = k) } }
-                            if (cfg.extra1 != "NONE") {
-                                NumSlider("Posição da esquerda", cfg.extra1X, -220..220) { v -> Prefs.update { it.copy(extra1X = v) } }
-                            }
-                            ChipGroup("Cápsula da direita", types, cfg.extra2) { k -> Prefs.update { it.copy(extra2 = k) } }
-                            if (cfg.extra2 != "NONE") {
-                                NumSlider("Posição da direita", cfg.extra2X, -220..220) { v -> Prefs.update { it.copy(extra2X = v) } }
-                            }
+                            val types = SideType.entries.map { it.name to it.label }
+                            ChipGroup("Esquerda", types, cfg.sideLeft) { k -> Prefs.update { it.copy(sideLeft = k) } }
+                            ChipGroup("Direita", types, cfg.sideRight) { k -> Prefs.update { it.copy(sideRight = k) } }
                         }
                     }
                 }
                 "show" -> {
                     item {
-                        Section("O que mostrar") {
-                            SwitchRow("Música tocando", cfg.showMedia) { v -> Prefs.update { it.copy(showMedia = v) } }
-                            SwitchRow("Próximo alarme (à noite, das 21h às 6h)", cfg.showNextAlarm) { v -> Prefs.update { it.copy(showNextAlarm = v) } }
+                        Section("Notificações") {
                             SwitchRow("Pop-up de notificações", cfg.showNotifications) { v -> Prefs.update { it.copy(showNotifications = v) } }
-                            SwitchRow("Aviso de carregamento", cfg.showCharging) { v -> Prefs.update { it.copy(showCharging = v) } }
-                            SwitchRow("Bateria dos fones ao conectar", cfg.showDevices) { v -> Prefs.update { it.copy(showDevices = v) } }
-                            SwitchRow("Aviso de bateria fraca do fone", cfg.lowBatteryAlert) { v -> Prefs.update { it.copy(lowBatteryAlert = v) } }
-                            SwitchRow("Galaxy Buds: bateria de cada fone e do estojo", cfg.budsDetail) { v -> Prefs.update { it.copy(budsDetail = v) } }
-                            if (cfg.budsDetail) Text(
-                                "Lê a bateria pelo canal da Samsung por alguns segundos. Se o Galaxy Wearable reclamar de conexão, desative.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            SwitchRow("Vibrar no toque longo", cfg.haptics) { v -> Prefs.update { it.copy(haptics = v) } }
+                            SwitchRow("Esconder o conteúdo com o celular bloqueado", cfg.privacyLock) { v -> Prefs.update { it.copy(privacyLock = v) } }
                             NumSlider("Duração do pop-up (segundos)", cfg.popupSeconds, 2..10) { v -> Prefs.update { it.copy(popupSeconds = v) } }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton({
-                                    Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, "Cápsula", "Este é um aviso de teste", null, null)
-                                }) { Text("Testar aviso") }
-                                OutlinedButton({
-                                    scope.launch {
-                                        listOf("Ana" to "Bom dia!", "Grupo da família" to "Foto nova", "Banco" to "Pix recebido").forEach { (t, m) ->
-                                            Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, t, m, null, null)
-                                            delay(400)
-                                        }
-                                    }
-                                }) { Text("Testar fila (3 avisos)") }
-                                OutlinedButton({ Bus.chargeEvent.value = System.currentTimeMillis() }) { Text("Testar carga") }
-                                OutlinedButton({
-                                    BudsBattery.levels.value = BudsBattery.levels.value +
-                                        ("teste" to BudsLevels(72, 85, 64, 1, 1, System.currentTimeMillis()))
-                                    BtHub.event.value = BtEvent(System.currentTimeMillis(), BtDevice("teste", "Galaxy Buds FE", 72, "HEAD"), false)
-                                }) { Text("Testar fone") }
-                                OutlinedButton({ Clock.startTimer(5_000) }) { Text("Testar timer (5 s)") }
-                                OutlinedButton({ Sys.unlockEvent.value = System.currentTimeMillis() }) { Text("Testar desbloqueio") }
-                                OutlinedButton({ Sys.post("DND_ON", "Não perturbe ativado", color = 0xFFBF5AF2) }) { Text("Testar aviso do sistema") }
-                                OutlinedButton({
-                                    val svc = CapsuleHost.instance
-                                    if (svc == null) Toast.makeText(ctx, "Ative a Acessibilidade primeiro", Toast.LENGTH_SHORT).show()
-                                    else svc.flashEdge(androidx.compose.ui.graphics.Color(0xFF0A84FF))
-                                }) { Text("Testar bordas") }
+                        }
+                    }
+                    item {
+                        Section("Música") {
+                            SwitchRow("Música tocando", cfg.showMedia) { v -> Prefs.update { it.copy(showMedia = v) } }
+                            SwitchRow("Letra sincronizada", cfg.showLyrics) { v -> Prefs.update { it.copy(showLyrics = v) } }
+                            SwitchRow("Barras reagem ao som", cfg.realVisualizer && micOn) { v ->
+                                if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                else Prefs.update { it.copy(realVisualizer = v) }
+                            }
+                            if (!cfg.overlayMode) {
+                                SwitchRow("Barra de volume na cápsula", cfg.volumeHud) { v -> Prefs.update { it.copy(volumeHud = v) } }
                             }
                         }
                     }
-                }
-                "music" -> {
                     item {
-                        Section("Música") {
-                            SwitchRow("Letra sincronizada na cápsula", cfg.showLyrics) { v -> Prefs.update { it.copy(showLyrics = v) } }
-                            Text(
-                                "As letras vêm do LRCLIB (gratuito). Nem toda música tem letra sincronizada.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                            SwitchRow("Barra de volume na cápsula", cfg.volumeHud) { v -> Prefs.update { it.copy(volumeHud = v) } }
-                            Text(
-                                "Substitui a barra de volume do Android pela cápsula. Em ligações o Android continua controlando. " +
-                                    "Pode atrapalhar o atalho de captura com botões (ligar + volume). Se não funcionar, desative e ative o Cápsula em Acessibilidade.",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        Section("Bateria e fones") {
+                            SwitchRow("Carregador conectado e bateria cheia", cfg.showCharging || cfg.fullChargeAlert) { v ->
+                                Prefs.update { it.copy(showCharging = v, fullChargeAlert = v) }
+                            }
+                            SwitchRow("Bateria quente (acima de 42 °C)", cfg.tempAlert) { v -> Prefs.update { it.copy(tempAlert = v) } }
+                            SwitchRow("Fones: bateria ao conectar e quando fraca", cfg.showDevices || cfg.lowBatteryAlert) { v ->
+                                Prefs.update { it.copy(showDevices = v, lowBatteryAlert = v) }
+                            }
+                            SwitchRow("Galaxy Buds: cada fone e o estojo", cfg.budsDetail) { v -> Prefs.update { it.copy(budsDetail = v) } }
+                        }
+                    }
+                    item {
+                        Section("Sistema") {
+                            SwitchRow("Cadeado ao bloquear e desbloquear", cfg.showLock) { v -> Prefs.update { it.copy(showLock = v) } }
+                            SwitchRow("Som, Não perturbe, Wi-Fi, VPN e modo avião", cfg.showRinger || cfg.showConnections) { v ->
+                                Prefs.update { it.copy(showRinger = v, showConnections = v) }
+                            }
+                            SwitchRow("Velocidade da internet durante downloads", cfg.showSpeed) { v -> Prefs.update { it.copy(showSpeed = v) } }
+                            SwitchRow("Próximo alarme à noite (21h às 6h)", cfg.showNextAlarm) { v -> Prefs.update { it.copy(showNextAlarm = v) } }
                         }
                     }
                 }
@@ -400,7 +371,6 @@ fun SettingsScreen(tick: Int) {
                     item {
                         Section("Atividades ao vivo") {
                             SwitchRow("Pedidos, corridas e navegação", cfg.liveEnabled) { v -> Prefs.update { it.copy(liveEnabled = v) } }
-                            SwitchRow("Duas atividades ao mesmo tempo", cfg.split) { v -> Prefs.update { it.copy(split = v) } }
                             Text("Apps acompanhados", style = MaterialTheme.typography.labelLarge)
                             cfg.liveApps.forEach { pkg ->
                                 val info = remember(pkg) { AppInfo.load(ctx, pkg) }
@@ -426,18 +396,6 @@ fun SettingsScreen(tick: Int) {
                                 }
                                 TextButton({ Prefs.update { it.copy(liveApps = DEFAULT_LIVE_APPS) } }) { Text("Restaurar") }
                             }
-                        }
-                    }
-                }
-                "system" -> {
-                    item {
-                        Section("Avisos do sistema") {
-                            SwitchRow("Cadeado ao bloquear e desbloquear", cfg.showLock) { v -> Prefs.update { it.copy(showLock = v) } }
-                            SwitchRow("Modo silencioso, vibrar e Não perturbe", cfg.showRinger) { v -> Prefs.update { it.copy(showRinger = v) } }
-                            SwitchRow("Aviso de bateria cheia", cfg.fullChargeAlert) { v -> Prefs.update { it.copy(fullChargeAlert = v) } }
-                            SwitchRow("Aviso de bateria quente (acima de 42 °C)", cfg.tempAlert) { v -> Prefs.update { it.copy(tempAlert = v) } }
-                            SwitchRow("Wi-Fi, VPN, roteador e modo avião", cfg.showConnections) { v -> Prefs.update { it.copy(showConnections = v) } }
-                            SwitchRow("Velocidade da internet durante downloads", cfg.showSpeed) { v -> Prefs.update { it.copy(showSpeed = v) } }
                         }
                     }
                 }
@@ -469,6 +427,7 @@ fun SettingsScreen(tick: Int) {
                                 "Num aviso: deslizar para cima dispensa; para o lado limpa a fila inteira.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            SwitchRow("Vibrar ao usar gestos", cfg.haptics) { v -> Prefs.update { it.copy(haptics = v) } }
                         }
                     }
                 }
@@ -583,15 +542,6 @@ fun SettingsScreen(tick: Int) {
                         }
                     }
                 }
-                "privacy" -> {
-                    item {
-                        Section("Privacidade") {
-                            SwitchRow("Esconder conteúdo das notificações com o celular bloqueado", cfg.privacyLock) { v ->
-                                Prefs.update { it.copy(privacyLock = v) }
-                            }
-                        }
-                    }
-                }
                 "mode" -> {
                     item {
                         Section("Modo de funcionamento") {
@@ -676,6 +626,38 @@ fun SettingsScreen(tick: Int) {
                 }
                 "status" -> {
                     item { StatusCard(tick, accOn) }
+                    item {
+                        Section("Testes") {
+                            Text("Mostra um exemplo de cada aviso na cápsula.", style = MaterialTheme.typography.bodySmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton({
+                                    Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, "Cápsula", "Este é um aviso de teste", null, null)
+                                }) { Text("Notificação") }
+                                OutlinedButton({
+                                    scope.launch {
+                                        listOf("Ana" to "Bom dia!", "Grupo da família" to "Foto nova", "Banco" to "Pix recebido").forEach { (t, m) ->
+                                            Bus.notif.value = NotifEvent(System.currentTimeMillis(), ctx.packageName, t, m, null, null)
+                                            delay(400)
+                                        }
+                                    }
+                                }) { Text("Fila (3)") }
+                                OutlinedButton({ Bus.chargeEvent.value = System.currentTimeMillis() }) { Text("Carga") }
+                                OutlinedButton({
+                                    BudsBattery.levels.value = BudsBattery.levels.value +
+                                        ("teste" to BudsLevels(72, 85, 64, 1, 1, System.currentTimeMillis()))
+                                    BtHub.event.value = BtEvent(System.currentTimeMillis(), BtDevice("teste", "Galaxy Buds FE", 72, "HEAD"), false)
+                                }) { Text("Fone") }
+                                OutlinedButton({ Clock.startTimer(5_000) }) { Text("Timer (5 s)") }
+                                OutlinedButton({ Sys.unlockEvent.value = System.currentTimeMillis() }) { Text("Desbloqueio") }
+                                OutlinedButton({ Sys.post("DND_ON", "Não perturbe ativado", color = 0xFFBF5AF2) }) { Text("Sistema") }
+                                OutlinedButton({
+                                    val svc = CapsuleHost.instance
+                                    if (svc == null) Toast.makeText(ctx, "A cápsula não está rodando", Toast.LENGTH_SHORT).show()
+                                    else svc.flashEdge(androidx.compose.ui.graphics.Color(0xFF0A84FF))
+                                }) { Text("Bordas") }
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -943,4 +925,21 @@ private fun AddCodeDialog(onDismiss: () -> Unit, onAdd: (Code) -> Unit) {
         },
         dismissButton = { TextButton(onDismiss) { Text("Cancelar") } },
     )
+}
+
+
+/** Bloco recolhido por padrão, para ajustes que quase ninguém precisa mexer. */
+@Composable
+private fun Expandable(title: String, content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column {
+        TextButton({ open = !open }) {
+            Text(title)
+            Spacer(Modifier.width(6.dp))
+            Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
+        }
+        androidx.compose.animation.AnimatedVisibility(open) {
+            Column { content() }
+        }
+    }
 }

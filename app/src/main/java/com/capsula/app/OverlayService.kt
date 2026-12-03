@@ -21,6 +21,8 @@ import android.os.Process
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Modo compatível com bancos: a cápsula roda com a permissão "Sobrepor a outros apps",
@@ -61,6 +63,7 @@ class OverlayService : Service() {
 
     private var host: CapsuleHost? = null
     private val handler = Handler(Looper.getMainLooper())
+    private val scope = kotlinx.coroutines.MainScope()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,7 +76,13 @@ class OverlayService : Service() {
             return
         }
         host = CapsuleHost(this, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null).also { it.start() }
-        handler.post(usagePoll)
+        // com a tela apagada não há app em primeiro plano para descobrir
+        scope.launch {
+            Sys.screenOn.collect { on ->
+                handler.removeCallbacks(usagePoll)
+                if (on) handler.post(usagePoll)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -84,6 +93,7 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         handler.removeCallbacks(usagePoll)
         host?.destroy()
         host = null
@@ -122,6 +132,15 @@ class OverlayService : Service() {
     /** Descobre o app em primeiro plano pelo "Acesso ao uso" (para ocultar em apps e automações). */
     private val usagePoll = object : Runnable {
         override fun run() {
+            if (!Sys.screenOn.value) return
+            // só consulta quando alguma função precisa saber o app aberto
+            val c = Prefs.config.value
+            val needed = c.hideApps.isNotEmpty() || c.hideGames ||
+                c.rules.any { it.enabled && (it.trigger == Trigger.APP_OPEN.name || it.trigger == Trigger.APP_CLOSE.name) }
+            if (!needed || !hasUsageAccess(this@OverlayService)) {
+                handler.postDelayed(this, 5000)
+                return
+            }
             try {
                 val usm = getSystemService(UsageStatsManager::class.java)
                 val now = System.currentTimeMillis()

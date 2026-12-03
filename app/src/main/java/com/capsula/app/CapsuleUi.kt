@@ -177,6 +177,7 @@ fun CapsuleRoot(svc: CapsuleHost) {
     val liveItems by Live.items.collectAsState()
     val liveUpd by Live.update.collectAsState()
     val lyrics by Lyrics.lines.collectAsState()
+    val screenOn by Sys.screenOn.collectAsState()
     val haptic = LocalHapticFeedback.current
     var event by remember { mutableStateOf<CapEvent?>(null) }
 
@@ -268,9 +269,9 @@ fun CapsuleRoot(svc: CapsuleHost) {
     // Linha atual da letra (só muda o estado quando a linha troca)
     var lyricLine by remember { mutableStateOf<String?>(null) }
     val playing = m != null && m.playing
-    LaunchedEffect(lyrics, playing, cfg.showLyrics) {
+    LaunchedEffect(lyrics, playing, cfg.showLyrics, screenOn) {
         val l = lyrics
-        if (l == null || !playing || !cfg.showLyrics) {
+        if (l == null || !playing || !cfg.showLyrics || !screenOn) {
             lyricLine = null
             return@LaunchedEffect
         }
@@ -283,8 +284,8 @@ fun CapsuleRoot(svc: CapsuleHost) {
 
     // Próximo alarme: só à noite (21h–6h) e se for nas próximas 12 h
     var showAlarm by remember { mutableStateOf(false) }
-    LaunchedEffect(nextAlarm, cfg.showNextAlarm) {
-        while (true) {
+    LaunchedEffect(nextAlarm, cfg.showNextAlarm, screenOn) {
+        while (screenOn) {
             val now = System.currentTimeMillis()
             val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
             showAlarm = cfg.showNextAlarm && nextAlarm > now && nextAlarm - now <= 12 * 3_600_000L &&
@@ -292,6 +293,11 @@ fun CapsuleRoot(svc: CapsuleHost) {
             delay(30_000)
         }
     }
+
+    // Informação fixa nos lados da câmera (cápsula parada)
+    val sideL = sideContent(cfg.sideLeft)
+    val sideR = sideContent(cfg.sideRight)
+    val sideW = maxOf(sideWidthDp(sideL), sideWidthDp(sideR))
 
     // Atividades contínuas (podem aparecer duas ao mesmo tempo)
     val live = liveItems.lastOrNull()
@@ -316,16 +322,17 @@ fun CapsuleRoot(svc: CapsuleHost) {
             "LIVE" -> Kind.LIVE
             else -> if (lyricLine != null) Kind.LYRICS else Kind.MEDIA
         }
-        locked && cfg.showLock -> Kind.LOCKED
         cfg.showSpeed && (speed.first > 50_000 || speed.second > 50_000) -> Kind.SPEED
         showAlarm -> Kind.NEXT_ALARM
+        sideL != null || sideR != null -> Kind.SIDES
+        locked && cfg.showLock -> Kind.LOCKED
         else -> Kind.IDLE
     }
     val persistent = kind == Kind.CLOCK || kind == Kind.LIVE || kind == Kind.MEDIA || kind == Kind.LYRICS
     val second = if (cfg.split && persistent) actives.getOrNull(1) else null
 
     // Visualizador de áudio: só liga enquanto a cápsula de música está visível.
-    val vizOn = (kind == Kind.MEDIA || kind == Kind.LYRICS) && !hidden && cfg.realVisualizer
+    val vizOn = (kind == Kind.MEDIA || kind == Kind.LYRICS) && !hidden && cfg.realVisualizer && screenOn
     DisposableEffect(vizOn) {
         if (vizOn) AudioViz.start(ctx) else AudioViz.stop()
         onDispose { AudioViz.stop() }
@@ -346,6 +353,7 @@ fun CapsuleRoot(svc: CapsuleHost) {
         Kind.LIVE -> cw + ch * 2 + 40
         Kind.SPEED -> cw + ch * 2 + 90
         Kind.NEXT_ALARM -> cw + ch * 2 + 72
+        Kind.SIDES -> idleW + sideW * 2
         else -> ew
     }.dp
     val targetH = when {
@@ -393,10 +401,13 @@ fun CapsuleRoot(svc: CapsuleHost) {
     val closeSource = remember { MutableInteractionSource() }
     val panelSource = remember { MutableInteractionSource() }
 
-    // Borda arco-íris animada
-    val rainbowShift by rememberInfiniteTransition(label = "rainbow").animateFloat(
-        0f, 600f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "shift",
-    )
+    // Borda arco-íris animada (a animação só existe com essa borda escolhida: animação
+    // infinita parada no fundo continuaria acordando a tela a cada quadro)
+    val rainbowShift = if (cfg.border == "RAINBOW" && screenOn) {
+        rememberInfiniteTransition(label = "rainbow").animateFloat(
+            0f, 600f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "shift",
+        ).value
+    } else 0f
 
     // Arrasto: a cápsula acompanha um pouco o dedo e volta com mola
     var drag by remember { mutableStateOf(Offset.Zero) }
@@ -559,6 +570,7 @@ fun CapsuleRoot(svc: CapsuleHost) {
                                 Kind.LIVE -> live?.let { LivePill(cfg, it) }
                                 Kind.SPEED -> SpeedPill(cfg)
                                 Kind.NEXT_ALARM -> NextAlarmPill(cfg, nextAlarm)
+                                Kind.SIDES -> SidesPill(cfg, idleW, sideW, sideL, sideR)
                                 Kind.IDLE -> if (cfg.idleDecor == "EYES" && cfg.shape != "CIRCLE") {
                                     IdleEyes(idleW, ch)
                                 } else {
@@ -602,7 +614,7 @@ fun CapsuleRoot(svc: CapsuleHost) {
 
 private enum class Kind {
     IDLE, MEDIA, LYRICS, CHARGE, NOTIF, PANEL, DEVICE, CLOCK, ALARM,
-    VOLUME, INFO, LIVE, LIVE_POP, UNLOCK, LOCKED, SPEED, NEXT_ALARM,
+    VOLUME, INFO, LIVE, LIVE_POP, UNLOCK, LOCKED, SPEED, NEXT_ALARM, SIDES,
 }
 
 /** Estados que aparecem como card abaixo da câmera (altura medida pelo conteúdo). */
@@ -618,12 +630,16 @@ private val Rainbow = listOf(
     Color(0xFF64D2FF), Color(0xFF0A84FF), Color(0xFFBF5AF2),
 )
 
-/** Recompõe a cada [ms] enquanto estiver na tela (para relógios ao vivo). */
+/**
+ * Recompõe a cada [ms] enquanto estiver na tela (para relógios ao vivo).
+ * Com a tela apagada fica parado (não acorda o processador à toa).
+ */
 @Composable
 internal fun ticker(ms: Long): Long {
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(Unit) {
         while (true) {
+            Sys.screenOn.first { it }
             delay(ms)
             now = SystemClock.elapsedRealtime()
         }
@@ -1005,6 +1021,7 @@ private fun MediaPage(m: MediaInfo?) {
             var drag by remember { mutableStateOf<Float?>(null) }
             LaunchedEffect(m) {
                 while (true) {
+                    Sys.screenOn.first { it }
                     pos = MediaHub.position()
                     delay(500)
                 }
@@ -1177,7 +1194,7 @@ private fun ControlsPage(svc: CapsuleHost) {
         }
 
         val pc = Prefs.config.value
-        if (pc.showSpeed || pc.extra1 == "SPEED" || pc.extra2 == "SPEED") {
+        if (pc.showSpeed || pc.sideLeft == "SPEED" || pc.sideRight == "SPEED") {
             val sp by Sys.speed.collectAsState()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 Text("↓ ${fmtSpeed(sp.first)}", style = MaterialTheme.typography.labelLarge)

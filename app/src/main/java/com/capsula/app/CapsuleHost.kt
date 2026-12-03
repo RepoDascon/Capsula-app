@@ -113,7 +113,7 @@ private class TouchFrame(ctx: Context, val onOutside: () -> Unit) : FrameLayout(
 }
 
 /**
- * A cápsula em si (janelas, avisos, painel, extras, bordas). Pode ser hospedada pelo serviço
+ * A cápsula em si (janelas, avisos, painel, bordas). Pode ser hospedada pelo serviço
  * de Acessibilidade (modo completo) ou pelo serviço de sobreposição (modo compatível com bancos).
  * [globalAction] executa ações do sistema (captura, bloquear, voltar…); null quando indisponível.
  */
@@ -164,7 +164,7 @@ class CapsuleHost(
     private val batteryPoll = object : Runnable {
         override fun run() {
             readBatteryNow()
-            handler.postDelayed(this, 60_000)
+            if (Sys.screenOn.value) handler.postDelayed(this, 60_000)
         }
     }
 
@@ -239,8 +239,8 @@ class CapsuleHost(
             ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_EXPORTED)
         } catch (_: Exception) {
         }
-        // Lê a bateria diretamente agora e a cada minuto (alguns aparelhos não entregam o aviso à cápsula)
-        handler.post(batteryPoll)
+        // Lê a bateria diretamente agora (alguns aparelhos não entregam o aviso à cápsula)
+        readBatteryNow()
 
         owner.start()
         val frame = TouchFrame(this) { Bus.expanded.value = false }
@@ -274,7 +274,13 @@ class CapsuleHost(
             }
         }
 
-        scope.launch { Prefs.config.collect { applyExtras(it) } }
+        // bateria lida a cada minuto só com a tela ligada (o aviso do sistema continua chegando)
+        scope.launch {
+            Sys.screenOn.collect { on ->
+                handler.removeCallbacks(batteryPoll)
+                if (on) handler.post(batteryPoll)
+            }
+        }
 
         scope.launch {
             combine(Prefs.config, env, Clock.ringing) { c, _, ringing -> c to ringing }
@@ -354,7 +360,6 @@ class CapsuleHost(
         handler.removeCallbacks(batteryPoll)
         Sys.stop(this)
         removeEdge()
-        removeExtras()
         try { unregisterReceiver(batteryReceiver) } catch (_: Exception) {}
         if (added) try { wm.removeView(root) } catch (_: Exception) {}
         added = false
@@ -386,67 +391,6 @@ class CapsuleHost(
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             )
         } catch (_: Exception) {
-        }
-    }
-
-    // ---------- cápsulas extras ----------
-
-    private val extraRoots = arrayOfNulls<FrameLayout>(2)
-    private val extraParams = Array(2) {
-        WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            title = "CapsulaExtra$it"
-            windowAnimations = 0
-            disableMoveAnimation(this)
-        }
-    }
-
-    /** Cria, posiciona ou remove as cápsulas extras conforme as configurações. */
-    private fun applyExtras(c: Config) {
-        val d = resources.displayMetrics.density
-        listOf(c.extra1 to c.extra1X, c.extra2 to c.extra2X).forEachIndexed { i, (type, x) ->
-            val want = c.enabled && type != "NONE"
-            val root = extraRoots[i]
-            try {
-                if (!want) {
-                    if (root != null) {
-                        wm.removeView(root)
-                        extraRoots[i] = null
-                    }
-                    return@forEachIndexed
-                }
-                val p = extraParams[i]
-                p.x = (x * d).roundToInt()
-                p.y = (c.offsetY * d).roundToInt()
-                if (root == null) {
-                    val frame = FrameLayout(this)
-                    frame.setViewTreeLifecycleOwner(owner)
-                    frame.setViewTreeSavedStateRegistryOwner(owner)
-                    frame.addView(ComposeView(this).apply { setContent { ExtraCapsule(i) } })
-                    wm.addView(frame, p)
-                    extraRoots[i] = frame
-                } else {
-                    wm.updateViewLayout(root, p)
-                }
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    private fun removeExtras() {
-        extraRoots.forEachIndexed { i, r ->
-            if (r != null) try { wm.removeView(r) } catch (_: Exception) {}
-            extraRoots[i] = null
         }
     }
 

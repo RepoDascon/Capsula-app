@@ -43,10 +43,16 @@ class NotifListener : NotificationListenerService() {
         instance = null
     }
 
-    private fun appIcon(pkg: String) = try {
-        packageManager.getApplicationIcon(pkg).toBitmap(96, 96)
-    } catch (e: Exception) {
-        null
+    /** Ícone do app (guardado: apps de navegação atualizam a notificação a cada segundo). */
+    private val icons = HashMap<String, android.graphics.Bitmap?>()
+
+    private fun appIcon(pkg: String) = icons.getOrPut(pkg) {
+        if (icons.size > 60) icons.clear()
+        try {
+            packageManager.getApplicationIcon(pkg).toBitmap(96, 96)
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Notificações contínuas dos apps escolhidos viram atividades ao vivo. */

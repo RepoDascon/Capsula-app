@@ -41,6 +41,8 @@ object Sys {
     val nextAlarm = MutableStateFlow(0L)
     /** Velocidade da internet em bytes/s: download, upload. */
     val speed = MutableStateFlow(0L to 0L)
+    /** Tela ligada. Com a tela apagada, tudo que roda periodicamente fica parado para poupar bateria. */
+    val screenOn = MutableStateFlow(true)
 
     private val handler = Handler(Looper.getMainLooper())
     private var app: Context? = null
@@ -62,9 +64,22 @@ object Sys {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context, i: Intent) {
             when (i.action) {
-                Intent.ACTION_SCREEN_ON -> updateLocked(ctx)
+                Intent.ACTION_SCREEN_ON -> {
+                    updateLocked(ctx)
+                    screenOn.value = true
+                    readNextAlarm(ctx)
+                    handler.removeCallbacks(speedTick)
+                    handler.post(speedTick)
+                    handler.removeCallbacks(alarmTick)
+                    handler.postDelayed(alarmTick, 60_000)
+                }
                 Intent.ACTION_SCREEN_OFF -> {
                     updateLocked(ctx)
+                    screenOn.value = false
+                    // nada de contas a cada segundo com a tela apagada
+                    handler.removeCallbacks(speedTick)
+                    handler.removeCallbacks(alarmTick)
+                    resetSpeed()
                 }
                 Intent.ACTION_USER_PRESENT -> {
                     locked.value = false
@@ -124,6 +139,11 @@ object Sys {
         } catch (_: Exception) {
         }
         updateLocked(ctx)
+        screenOn.value = try {
+            ctx.getSystemService(PowerManager::class.java).isInteractive
+        } catch (_: Exception) {
+            true
+        }
         readNextAlarm(ctx)
         startNetwork(ctx)
         handler.post(speedTick)
@@ -155,13 +175,6 @@ object Sys {
             ctx.getSystemService(AlarmManager::class.java).nextAlarmClock?.triggerTime ?: 0L
         } catch (_: Exception) {
             0L
-        }
-    }
-
-    private val alarmTick = object : Runnable {
-        override fun run() {
-            app?.let { readNextAlarm(it) }
-            handler.postDelayed(this, 60_000)
         }
     }
 
@@ -197,34 +210,50 @@ object Sys {
         }
     }
 
+    private fun resetSpeed() {
+        lastRx = -1
+        lastTx = -1
+        samples.clear()
+        if (speed.value.first != 0L || speed.value.second != 0L) speed.value = 0L to 0L
+    }
+
+    /**
+     * Mede a velocidade da internet a cada segundo, só com a tela ligada e só se alguma
+     * função usa (aviso de velocidade ou informação ao lado da câmera). Sem uso, confere
+     * a cada 5 s se passou a ser usada.
+     */
     private val speedTick = object : Runnable {
         override fun run() {
-            val ctx = app
-            val screenOn = try {
-                ctx?.getSystemService(PowerManager::class.java)?.isInteractive == true
-            } catch (_: Exception) {
-                false
+            if (!screenOn.value) {
+                resetSpeed()
+                return // volta a rodar quando a tela acender
             }
-            val wantSpeed = cfg.showSpeed || cfg.extra1 == "SPEED" || cfg.extra2 == "SPEED"
-            if (wantSpeed && screenOn) {
-                val rx = TrafficStats.getTotalRxBytes()
-                val tx = TrafficStats.getTotalTxBytes()
-                if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
-                    // aparelho não informa o tráfego
-                } else if (lastRx >= 0 && rx >= lastRx && tx >= lastTx) {
-                    samples.addLast((rx - lastRx) to (tx - lastTx))
-                    while (samples.size > 3) samples.removeFirst()
-                    speed.value = samples.sumOf { it.first } / samples.size to samples.sumOf { it.second } / samples.size
-                }
-                lastRx = rx
-                lastTx = tx
-            } else {
-                lastRx = -1
-                lastTx = -1
-                samples.clear()
-                if (speed.value.first != 0L || speed.value.second != 0L) speed.value = 0L to 0L
+            val c = cfg
+            val wantSpeed = c.showSpeed || c.sideLeft == "SPEED" || c.sideRight == "SPEED"
+            if (!wantSpeed) {
+                resetSpeed()
+                handler.postDelayed(this, 5000)
+                return
             }
+            val rx = TrafficStats.getTotalRxBytes()
+            val tx = TrafficStats.getTotalTxBytes()
+            if (rx == TrafficStats.UNSUPPORTED.toLong() || tx == TrafficStats.UNSUPPORTED.toLong()) {
+                // aparelho não informa o tráfego
+            } else if (lastRx >= 0 && rx >= lastRx && tx >= lastTx) {
+                samples.addLast((rx - lastRx) to (tx - lastTx))
+                while (samples.size > 3) samples.removeFirst()
+                speed.value = samples.sumOf { it.first } / samples.size to samples.sumOf { it.second } / samples.size
+            }
+            lastRx = rx
+            lastTx = tx
             handler.postDelayed(this, 1000)
+        }
+    }
+
+    private val alarmTick = object : Runnable {
+        override fun run() {
+            app?.let { readNextAlarm(it) }
+            if (screenOn.value) handler.postDelayed(this, 60_000)
         }
     }
 }

@@ -83,7 +83,7 @@ object BudsBattery {
         false
     }
 
-    /** Chamado quando os fones conectam: lê agora e a cada 10 minutos. */
+    /** Chamado quando os fones conectam: lê agora e a cada 10 minutos (só com a tela ligada). */
     fun onConnected(ctx: Context, dev: BluetoothDevice) {
         if (!Prefs.config.value.budsDetail || !isGalaxyBuds(dev)) return
         val addr = dev.address
@@ -91,7 +91,8 @@ object BudsBattery {
         periodic[addr]?.let { handler.removeCallbacks(it) }
         val r = object : Runnable {
             override fun run() {
-                fetch(ctx, addr)
+                // com a tela apagada ninguém está olhando: não abre o canal Bluetooth à toa
+                if (Sys.screenOn.value) fetch(ctx, addr)
                 handler.postDelayed(this, 10 * 60_000L)
             }
         }
@@ -129,7 +130,12 @@ object BudsBattery {
                 setStatus("Conectando aos fones…")
                 val lv = read(dev)
                 if (lv != null) {
-                    handler.post { levels.value = levels.value + (addr to lv) }
+                    handler.post {
+                        // a mensagem curta de status não traz o modo de ruído: mantém o que já se sabia
+                        val old = levels.value[addr]
+                        val merged = if (lv.noise < 0 && old != null) lv.copy(noise = old.noise) else lv
+                        levels.value = levels.value + (addr to merged)
+                    }
                     setStatus("OK: E ${lv.left}% · D ${lv.right}%" + if (lv.case >= 0) " · estojo ${lv.case}%" else "")
                 } else {
                     setStatus("Conectou, mas os fones não enviaram o status")

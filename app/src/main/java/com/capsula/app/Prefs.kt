@@ -106,11 +106,9 @@ data class Config(
     val tempAlert: Boolean = true,
     val showConnections: Boolean = true,
     val showSpeed: Boolean = false,
-    // cápsulas extras (até duas, além da principal)
-    val extra1: String = "NONE",
-    val extra1X: Int = -120,
-    val extra2: String = "NONE",
-    val extra2X: Int = 120,
+    // informação fixa dos lados da câmera, quando a cápsula está parada (tipos de SideType)
+    val sideLeft: String = "NONE",
+    val sideRight: String = "NONE",
     // visual
     val edgeLighting: Boolean = false,
     val idleDecor: String = "NONE",     // NONE, EYES
@@ -204,10 +202,8 @@ object Prefs {
         put("showConnections", c.showConnections)
         put("showSpeed", c.showSpeed)
         put("edgeLighting", c.edgeLighting)
-        put("extra1", c.extra1)
-        put("extra1X", c.extra1X)
-        put("extra2", c.extra2)
-        put("extra2X", c.extra2X)
+        put("sideLeft", c.sideLeft)
+        put("sideRight", c.sideRight)
         put("idleDecor", c.idleDecor)
         put("privacyLock", c.privacyLock)
         put("notes", strings(c.notes))
@@ -283,10 +279,9 @@ object Prefs {
             showConnections = o.optBoolean("showConnections", d.showConnections),
             showSpeed = o.optBoolean("showSpeed", d.showSpeed),
             edgeLighting = o.optBoolean("edgeLighting", d.edgeLighting),
-            extra1 = o.optString("extra1", d.extra1),
-            extra1X = o.optInt("extra1X", d.extra1X),
-            extra2 = o.optString("extra2", d.extra2),
-            extra2X = o.optInt("extra2X", d.extra2X),
+            // quem usava as cápsulas extras passa a ver a mesma informação ao lado da câmera
+            sideLeft = o.optString("sideLeft", o.optString("extra1", d.sideLeft)),
+            sideRight = o.optString("sideRight", o.optString("extra2", d.sideRight)),
             idleDecor = o.optString("idleDecor", d.idleDecor),
             privacyLock = o.optBoolean("privacyLock", d.privacyLock),
             notes = strings(o.optJSONArray("notes"), d.notes),
