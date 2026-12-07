@@ -20,10 +20,11 @@ android {
 
     signingConfigs {
         create("capsula") {
-            storeFile = file("capsula.jks")
-            storePassword = "capsula123"
+            // a chave fica nos Secrets do GitHub (nunca no repositório); o workflow a entrega aqui
+            storeFile = file(System.getenv("KEYSTORE_FILE") ?: "../capsula.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
             keyAlias = "capsula"
-            keyPassword = "capsula123"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")
         }
     }
 
