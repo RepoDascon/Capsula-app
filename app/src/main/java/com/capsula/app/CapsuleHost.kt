@@ -1,5 +1,8 @@
 package com.capsula.app
 
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import android.accessibilityservice.AccessibilityService
 import android.app.Service
 import android.content.ContextWrapper
@@ -118,7 +121,7 @@ private class TouchFrame(ctx: Context, val onOutside: () -> Unit) : FrameLayout(
  * [globalAction] executa ações do sistema (captura, bloquear, voltar…); null quando indisponível.
  */
 class CapsuleHost(
-    svc: Service,
+    private val svc: Service,
     overlayType: Int,
     private val globalAction: ((Int) -> Boolean)?,
 ) : ContextWrapper(svc) {
@@ -279,6 +282,18 @@ class CapsuleHost(
             Sys.screenOn.collect { on ->
                 handler.removeCallbacks(batteryPoll)
                 if (on) handler.post(batteryPoll)
+                ScrollControl.update(svc as? AccessibilityService, foreground)
+            }
+        }
+        // ajustes de toques e rolagem
+        scope.launch {
+            Prefs.config.map { it.touchDefault to it.touchApps }.distinctUntilChanged().drop(1).collect {
+                TouchProfiles.onConfigChanged()
+            }
+        }
+        scope.launch {
+            Prefs.config.map { it.scrollApps }.distinctUntilChanged().collect {
+                ScrollControl.update(svc as? AccessibilityService, foreground)
             }
         }
 
@@ -351,11 +366,14 @@ class CapsuleHost(
             env.value++
             if (old != null) Automations.fire(this, Trigger.APP_CLOSE, old)
             Automations.fire(this, Trigger.APP_OPEN, pkg)
+            TouchProfiles.onApp(this, pkg)
+            ScrollControl.update(svc as? AccessibilityService, pkg)
         }
     }
     fun destroy() {
         if (instance === this) instance = null
         scope.cancel()
+        ScrollControl.stop()
         BtHub.stop(this)
         handler.removeCallbacks(batteryPoll)
         Sys.stop(this)

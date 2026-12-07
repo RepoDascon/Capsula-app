@@ -117,6 +117,11 @@ data class Config(
     // produtividade
     val notes: List<String> = emptyList(),
     val rules: List<Rule> = emptyList(),
+    // Galaxy Buds: o que o "toque e segure" faz normalmente e em cada app (chaves de TouchPreset)
+    val touchDefault: String = "NOISE",
+    val touchApps: Map<String, String> = emptyMap(),
+    // apps em que os toques do fone rolam a tela (Reels, TikTok…)
+    val scrollApps: List<String> = emptyList(),
 )
 
 object Prefs {
@@ -207,6 +212,9 @@ object Prefs {
         put("idleDecor", c.idleDecor)
         put("privacyLock", c.privacyLock)
         put("notes", strings(c.notes))
+        put("touchDefault", c.touchDefault)
+        put("touchApps", JSONObject().apply { c.touchApps.forEach { (k, v) -> put(k, v) } })
+        put("scrollApps", strings(c.scrollApps))
         put("rules", JSONArray().apply {
             c.rules.forEach {
                 put(
@@ -285,6 +293,9 @@ object Prefs {
             idleDecor = o.optString("idleDecor", d.idleDecor),
             privacyLock = o.optBoolean("privacyLock", d.privacyLock),
             notes = strings(o.optJSONArray("notes"), d.notes),
+            touchDefault = o.optString("touchDefault", d.touchDefault),
+            touchApps = o.optJSONObject("touchApps")?.let { j -> j.keys().asSequence().associateWith { j.getString(it) } } ?: d.touchApps,
+            scrollApps = strings(o.optJSONArray("scrollApps"), d.scrollApps),
             rules = if (rl == null) emptyList() else List(rl.length()) {
                 val j = rl.getJSONObject(it)
                 Rule(

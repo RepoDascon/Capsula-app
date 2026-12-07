@@ -90,7 +90,9 @@ object MediaHub {
     }
 
     private fun pick(list: List<MediaController>?) {
-        val l = list.orEmpty()
+        // ignora a sessão da própria Cápsula (usada para rolar a tela com os toques do fone)
+        val own = appCtx?.packageName
+        val l = list.orEmpty().filter { it.packageName != own }
         val best = l.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING } ?: l.firstOrNull()
         if (best?.sessionToken != current?.sessionToken) {
             current?.unregisterCallback(callback)

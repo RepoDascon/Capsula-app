@@ -49,6 +49,8 @@ object BudsBattery {
     private const val NOISE_UPDATE = 119
     private const val NOISE_SET = 120
     private const val MANAGER_INFO = 136
+    private const val LOCK_TOUCHPAD = 144
+    private const val SET_TOUCHPAD_OPTION = 146
 
     const val NOISE_OFF = 0
     const val NOISE_ANC = 1
@@ -85,7 +87,10 @@ object BudsBattery {
 
     /** Chamado quando os fones conectam: lê agora e a cada 10 minutos (só com a tela ligada). */
     fun onConnected(ctx: Context, dev: BluetoothDevice) {
-        if (!Prefs.config.value.budsDetail || !isGalaxyBuds(dev)) return
+        if (!isGalaxyBuds(dev)) return
+        // perfil de toques do app aberto agora (depois da primeira leitura)
+        handler.postDelayed({ TouchProfiles.onBudsConnected(ctx) }, 5000)
+        if (!Prefs.config.value.budsDetail) return
         val addr = dev.address
         fetch(ctx, addr, delayMs = 1500)
         periodic[addr]?.let { handler.removeCallbacks(it) }
@@ -101,6 +106,7 @@ object BudsBattery {
     }
 
     fun onDisconnected(addr: String) {
+        TouchProfiles.onBudsDisconnected()
         periodic.remove(addr)?.let { handler.removeCallbacks(it) }
         levels.value = levels.value - addr
     }
@@ -164,12 +170,36 @@ object BudsBattery {
         val addr = currentAddress() ?: return
         val cur = levels.value[addr] ?: BudsLevels(-1, -1, -1, 0, 0, System.currentTimeMillis())
         levels.value = levels.value + (addr to cur.copy(noise = mode))
+        send(ctx, addr, listOf(frame(NOISE_SET, byteArrayOf(mode.toByte()))), "Modo de ruído enviado: ${noiseLabel(mode)}", "trocar o modo de ruído")
+    }
+
+    /**
+     * Configura os toques dos fones: ação do "toque e segure" nos dois lados
+     * (1 assistente, 2 ruído, 3 volume, 4 Spotify) e se os toques ficam ligados.
+     */
+    fun setTouch(ctx: Context, hold: Int, touchesOn: Boolean, onDone: (Boolean) -> Unit = {}) {
+        val addr = currentAddress() ?: return onDone(false)
+        val on: Byte = if (touchesOn) 1 else 0
+        send(
+            ctx, addr,
+            listOf(
+                // [ligado, toque, duplo, triplo, segurar, duplo na ligação, segurar na ligação]
+                frame(LOCK_TOUCHPAD, byteArrayOf(on, 1, 1, 1, 1, 1, 1)),
+                frame(SET_TOUCHPAD_OPTION, byteArrayOf(hold.toByte(), hold.toByte())),
+            ),
+            "Toques enviados (segurar=$hold, ligados=$touchesOn)", null, onDone,
+        )
+    }
+
+    /** Abre o canal com os fones, envia os comandos e solta (uma conexão por vez). */
+    private fun send(ctx: Context, addr: String, frames: List<ByteArray>, okMsg: String, failWhat: String?, onDone: (Boolean) -> Unit = {}) {
         val app = ctx.applicationContext
-        thread(name = "buds-noise") {
+        thread(name = "buds-cmd") {
             // espera uma leitura em andamento terminar (o canal aceita uma conexão por vez)
             var tries = 0
             while (synchronized(busy) { addr in busy } && tries++ < 40) Thread.sleep(250)
             synchronized(busy) { busy += addr }
+            var ok = false
             try {
                 val adapter = app.getSystemService(BluetoothManager::class.java)?.adapter ?: return@thread
                 val dev = adapter.getRemoteDevice(addr)
@@ -177,19 +207,27 @@ object BudsBattery {
                 val watchdog = Runnable { try { socket.close() } catch (_: Exception) {} }
                 handler.postDelayed(watchdog, 8000)
                 try {
-                    socket.outputStream.write(frame(NOISE_SET, byteArrayOf(mode.toByte())))
-                    socket.outputStream.flush()
-                    Thread.sleep(600) // dá tempo de os fones aplicarem antes de soltar o canal
+                    frames.forEach {
+                        socket.outputStream.write(it)
+                        socket.outputStream.flush()
+                        Thread.sleep(150)
+                    }
+                    Thread.sleep(500) // dá tempo de os fones aplicarem antes de soltar o canal
                 } finally {
                     handler.removeCallbacks(watchdog)
                     try { socket.close() } catch (_: Exception) {}
                 }
-                setStatus("Modo de ruído enviado: ${noiseLabel(mode)}")
+                ok = true
+                setStatus(okMsg)
             } catch (e: Throwable) {
-                setStatus("Falhou ao trocar o modo de ruído (${e.javaClass.simpleName})")
-                handler.post { Sys.post("INFO", "Não consegui falar com os fones", "Feche o Galaxy Wearable e tente de novo") }
+                setStatus("Falhou ao enviar comando (${e.javaClass.simpleName})")
+                if (failWhat != null) {
+                    handler.post { Sys.post("INFO", "Não consegui falar com os fones", "Feche o Galaxy Wearable e tente de novo") }
+                }
             } finally {
                 synchronized(busy) { busy -= addr }
+                val r = ok
+                handler.post { onDone(r) }
             }
         }
     }

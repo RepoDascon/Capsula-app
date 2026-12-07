@@ -35,6 +35,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material3.AssistChip
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Add
@@ -205,6 +207,14 @@ fun SettingsScreen(tick: Int) {
         )),
         SettingsGroup("Interação", listOf(
             SettingsPage("gestures", "Gestos", "Toques e deslizes na cápsula", Icons.Filled.TouchApp, 2),
+            SettingsPage(
+                "buds", "Toques do fone",
+                listOfNotNull(
+                    if (cfg.touchApps.isNotEmpty()) "${cfg.touchApps.size} app(s) com perfil" else null,
+                    if (cfg.scrollApps.isNotEmpty()) "rolar em ${cfg.scrollApps.size} app(s)" else null,
+                ).joinToString(" · ").ifEmpty { "Perfis por app e rolar vídeos" },
+                Icons.Filled.Headphones, 2,
+            ),
             SettingsPage("shortcuts", "Atalhos e códigos", "Apps no painel, QR Codes e códigos de barras", Icons.Filled.Apps, 2),
             SettingsPage("auto", "Automações", if (cfg.rules.isEmpty()) "Nenhuma regra" else "${cfg.rules.size} regra(s)", Icons.Filled.AutoAwesome, 2),
             SettingsPage("hide", "Ocultar automaticamente", "Tela cheia, jogos e apps escolhidos", Icons.Filled.VisibilityOff, 2),
@@ -509,6 +519,89 @@ fun SettingsScreen(tick: Int) {
                                 Icon(Icons.Filled.Add, null)
                                 Spacer(Modifier.width(8.dp))
                                 Text("Nova automação")
+                            }
+                        }
+                    }
+                }
+                "buds" -> {
+                    item {
+                        Section("Toque e segure dos Galaxy Buds") {
+                            Text(
+                                "Muda o que o fone faz ao segurar, conforme o app aberto. Toque simples, duplo e triplo " +
+                                    "são fixos no fone (tocar/pausar, próxima, anterior). Ao trocar, a Cápsula conecta rapidinho " +
+                                    "no fone (1 a 2 s). Sem nenhum app na lista, ela não mexe nos fones.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            ChipGroup(
+                                "Normalmente",
+                                TouchPreset.entries.filter { it != TouchPreset.OFF }.map { it.name to it.short },
+                                cfg.touchDefault,
+                            ) { k -> Prefs.update { it.copy(touchDefault = k) } }
+                            Text("Em apps específicos", style = MaterialTheme.typography.labelLarge)
+                            cfg.touchApps.forEach { (pkg, preset) ->
+                                TouchAppRow(pkg, preset,
+                                    onChange = { k -> Prefs.update { it.copy(touchApps = it.touchApps + (pkg to k)) } },
+                                    onRemove = { Prefs.update { it.copy(touchApps = it.touchApps - pkg) } },
+                                )
+                            }
+                            OutlinedButton({
+                                picker = { p -> Prefs.update { it.copy(touchApps = it.touchApps + (p to (it.touchApps[p] ?: TouchPreset.VOLUME.name))) } }
+                            }) {
+                                Icon(Icons.Filled.Add, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Adicionar app")
+                            }
+                        }
+                    }
+                    item {
+                        Section("Rolar vídeos com os toques") {
+                            Text(
+                                "Nos apps escolhidos: toque duplo passa para o próximo vídeo, toque triplo volta, " +
+                                    "toque simples toca no meio da tela (pausa). Fora deles, os toques controlam a música normalmente.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (cfg.overlayMode) {
+                                Text(
+                                    "Só funciona no modo Acessibilidade (o modo sobreposição não pode deslizar a tela).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            cfg.scrollApps.forEach { pkg ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val info = remember(pkg) { AppInfo.load(ctx, pkg) }
+                                    val icon = info.first
+                                    if (icon != null) Image(icon, null, Modifier.size(32.dp)) else Spacer(Modifier.size(32.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(info.second, Modifier.weight(1f))
+                                    IconButton({ Prefs.update { it.copy(scrollApps = it.scrollApps - pkg) } }) {
+                                        Icon(Icons.Filled.Delete, "Remover")
+                                    }
+                                }
+                            }
+                            // sugestões: apps de vídeos curtos instalados
+                            val suggestions = remember(cfg.scrollApps) {
+                                ScrollControl.known.filter { (p, _) ->
+                                    p !in cfg.scrollApps && ctx.packageManager.getLaunchIntentForPackage(p) != null
+                                }
+                            }
+                            if (suggestions.isNotEmpty()) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    suggestions.forEach { (p, name) ->
+                                        AssistChip(
+                                            onClick = { Prefs.update { it.copy(scrollApps = it.scrollApps + p) } },
+                                            label = { Text(name) },
+                                            leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(16.dp)) },
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedButton({
+                                picker = { p -> Prefs.update { if (p in it.scrollApps) it else it.copy(scrollApps = it.scrollApps + p) } }
+                            }) {
+                                Icon(Icons.Filled.Add, null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Outro app")
                             }
                         }
                     }
@@ -941,5 +1034,34 @@ private fun Expandable(title: String, content: @Composable () -> Unit) {
         androidx.compose.animation.AnimatedVisibility(open) {
             Column { content() }
         }
+    }
+}
+
+
+/** App com perfil de toque: ícone, nome e o perfil escolhido num menu. */
+@Composable
+private fun TouchAppRow(pkg: String, preset: String, onChange: (String) -> Unit, onRemove: () -> Unit) {
+    val ctx = LocalContext.current
+    val info = remember(pkg) { AppInfo.load(ctx, pkg) }
+    var menu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val icon = info.first
+        if (icon != null) Image(icon, null, Modifier.size(32.dp)) else Spacer(Modifier.size(32.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(info.second)
+            Box {
+                TextButton({ menu = true }, contentPadding = PaddingValues(0.dp)) {
+                    Text(TouchPreset.of(preset)?.short ?: "Volume")
+                    Icon(Icons.Filled.ExpandMore, null)
+                }
+                DropdownMenu(menu, { menu = false }) {
+                    TouchPreset.entries.forEach { p ->
+                        DropdownMenuItem(text = { Text(p.label) }, onClick = { onChange(p.name); menu = false })
+                    }
+                }
+            }
+        }
+        IconButton(onRemove) { Icon(Icons.Filled.Delete, "Remover") }
     }
 }
