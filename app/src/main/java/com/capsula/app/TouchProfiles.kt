@@ -1,6 +1,8 @@
 package com.capsula.app
 
 import android.content.Context
+import android.content.Intent
+import kotlinx.coroutines.flow.MutableStateFlow
 import android.os.Handler
 import android.os.Looper
 
@@ -20,6 +22,18 @@ enum class TouchPreset(val label: String, val short: String, val left: Int, val 
     }
 }
 
+/** O que está valendo nos fones agora, para mostrar na cápsula. */
+data class TouchStatus(
+    /** Perfil nos fones (null = ainda não enviado / desconhecido). */
+    val preset: TouchPreset? = null,
+    /** App dono do perfil (null = perfil padrão). */
+    val app: String? = null,
+    /** Enviando para os fones agora. */
+    val sending: Boolean = false,
+    /** Último envio falhou. */
+    val failed: Boolean = false,
+)
+
 /**
  * Perfis de toque por app: ao abrir um app com perfil, configura os fones; ao sair, volta ao
  * padrão. Só age quando existe pelo menos um app com perfil (senão não mexe nos fones).
@@ -31,6 +45,13 @@ object TouchProfiles {
     /** Perfil que os fones têm agora (null = desconhecido). */
     private var applied: TouchPreset? = null
     private var pending: Runnable? = null
+    /** Apps que são telas inicias (launchers): contam como "saí do app". */
+    private var homes: Set<String>? = null
+
+    val status = MutableStateFlow(TouchStatus())
+
+    /** App aberto agora, como os perfis enxergam. */
+    val currentApp: String? get() = foreground
 
     private fun target(pkg: String?): TouchPreset? {
         val c = Prefs.config.value
@@ -38,9 +59,36 @@ object TouchProfiles {
         return TouchPreset.of(pkg?.let { c.touchApps[it] }) ?: TouchPreset.of(c.touchDefault) ?: TouchPreset.NOISE
     }
 
+    /** O app tem perfil próprio? */
+    fun hasProfile(pkg: String?) = pkg != null && Prefs.config.value.touchApps.containsKey(pkg)
+
+    /**
+     * Janelas passageiras (avisos do sistema, diálogos, painéis da Samsung, teclados) também
+     * disparam "app aberto". Elas faziam os toques voltarem ao padrão sem você sair do app.
+     * Só conta como troca de app quem tem ícone na gaveta ou é a tela inicial.
+     */
+    private fun isRealApp(ctx: Context, pkg: String): Boolean {
+        val pm = ctx.packageManager
+        if (homes == null) {
+            homes = try {
+                pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+                    .map { it.activityInfo.packageName }.toSet()
+            } catch (_: Exception) {
+                emptySet()
+            }
+        }
+        if (pkg in homes.orEmpty()) return true
+        return try {
+            pm.getLaunchIntentForPackage(pkg) != null
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     /** Novo app em primeiro plano. Espera um pouco: ao trocar de app o sistema passa por outros. */
     fun onApp(ctx: Context, pkg: String?) {
         app = ctx.applicationContext
+        if (pkg != null && !isRealApp(ctx, pkg)) return
         foreground = pkg
         schedule(1200)
     }
@@ -48,6 +96,24 @@ object TouchProfiles {
     /** Ajustes mudaram: aplica de novo. */
     fun onConfigChanged() {
         if (app != null) schedule(600)
+    }
+
+    /** Reenvia o perfil do app aberto agora (botão na cápsula), mesmo que pareça já aplicado. */
+    fun applyNow(ctx: Context) {
+        app = ctx.applicationContext
+        applied = null
+        schedule(0, announce = true)
+    }
+
+    /**
+     * Usa o perfil de um app escolhido na hora (ou o padrão, com null), como se ele estivesse
+     * aberto. Vale até a próxima troca de app.
+     */
+    fun applyFor(ctx: Context, pkg: String?) {
+        app = ctx.applicationContext
+        foreground = pkg
+        applied = null
+        schedule(0, announce = true)
     }
 
     fun onBudsConnected(ctx: Context) {
@@ -58,6 +124,7 @@ object TouchProfiles {
 
     fun onBudsDisconnected() {
         applied = null
+        status.value = TouchStatus()
         pending?.let { handler.removeCallbacks(it) }
     }
 
@@ -75,23 +142,36 @@ object TouchProfiles {
         }
     }
 
-    private fun schedule(delayMs: Long) {
+    private fun schedule(delayMs: Long, announce: Boolean = false) {
         pending?.let { handler.removeCallbacks(it) }
         val r = Runnable {
             val ctx = app ?: return@Runnable
-            val t = target(foreground) ?: run {
+            val pkg = foreground
+            val t = target(pkg) ?: run {
                 BudsBattery.stopListening()
                 return@Runnable
             }
+            val owner = if (hasProfile(pkg)) pkg else null
             if (!BudsBattery.budsConnected()) return@Runnable
             if (t == applied) {
+                status.value = status.value.copy(app = owner)
                 listenFor(ctx, t)
                 return@Runnable
             }
+            val changed = applied != null && applied != t
             applied = t // evita mandar de novo enquanto envia
+            status.value = TouchStatus(t, owner, sending = true)
             BudsBattery.setTouch(ctx, t.left, t.right, t.touchesOn) { ok ->
                 if (!ok && applied == t) applied = null
-                if (ok) listenFor(ctx, t)
+                status.value = TouchStatus(if (ok) t else null, owner, sending = false, failed = !ok)
+                if (ok) {
+                    listenFor(ctx, t)
+                    // avisa na cápsula quando o fone muda de comportamento
+                    if (changed || announce) {
+                        val name = owner?.let { AppInfo.load(ctx, it).second } ?: "Padrão"
+                        Sys.post("ANC", "Fone: ${t.short}", name, 0xFF64D2FF)
+                    }
+                }
             }
         }
         pending = r

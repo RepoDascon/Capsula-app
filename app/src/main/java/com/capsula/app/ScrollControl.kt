@@ -28,6 +28,9 @@ object ScrollControl {
     private var session: MediaSession? = null
     private var silence: AudioTrack? = null
 
+    /** A rolagem está segurando os toques do fone agora? */
+    val active get() = session != null
+
     val known = listOf(
         "com.instagram.android" to "Instagram",
         "com.zhiliaoapp.musically" to "TikTok",

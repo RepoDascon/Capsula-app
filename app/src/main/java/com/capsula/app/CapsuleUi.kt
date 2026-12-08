@@ -42,6 +42,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bluetooth
@@ -1133,6 +1135,8 @@ private fun ControlsPage(svc: CapsuleHost) {
             }
         }
 
+        if (hasBuds) BudsFocusRow()
+
         if (Settings.System.canWrite(ctx)) {
             val cr = ctx.contentResolver
             var br by remember {
@@ -1449,6 +1453,86 @@ private fun CodesPage(cfg: Config) {
             Spacer(Modifier.height(8.dp))
             Text(s.name, fontWeight = FontWeight.SemiBold)
             TextButton({ sel = null }) { Text("Voltar") }
+        }
+    }
+}
+
+
+/**
+ * Para onde vão os toques dos fones agora: qual perfil está nos fones (e de qual app) e quem
+ * recebe tocar/pausar/próxima. Com um botão para usar o perfil do app aberto.
+ */
+@Composable
+private fun BudsFocusRow() {
+    val ctx = LocalContext.current
+    val st by TouchProfiles.status.collectAsState()
+    val media by MediaHub.info.collectAsState()
+    val cfg by Prefs.config.collectAsState()
+    val tick = ticker(1000)
+    val open = remember(tick) { TouchProfiles.currentApp }
+    val scrolling = remember(tick) { ScrollControl.active }
+    val name = { p: String? -> p?.let { AppInfo.load(ctx, it).second } }
+
+    val profileText = when {
+        cfg.touchApps.isEmpty() -> null
+        st.sending -> "Enviando para os fones…"
+        st.failed -> "Não consegui falar com os fones"
+        st.preset == null -> "Perfil ainda não enviado"
+        else -> "Segurar: ${st.preset!!.short} · ${name(st.app) ?: "padrão"}"
+    }
+    val tapsText = when {
+        scrolling -> "Toques rolam a tela em ${name(open) ?: "este app"}"
+        media != null -> "Toques controlam ${name(media!!.pkg)}${if (media!!.playing) "" else " (pausado)"}"
+        else -> "Toques: último app de mídia"
+    }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.08f))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Headphones, null, Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            profileText?.let {
+                Text(it, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                tapsText,
+                style = MaterialTheme.typography.labelMedium,
+                color = LocalContentColor.current.copy(alpha = 0.7f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        // escolher na hora qual perfil usar (útil quando os fones voltaram ao padrão)
+        if (cfg.touchApps.isNotEmpty()) {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                Text(
+                    if (TouchProfiles.hasProfile(open) && st.app != open && !st.sending) "Usar ${name(open)}" else "Trocar",
+                    Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primary)
+                        .clickable {
+                            if (TouchProfiles.hasProfile(open) && st.app != open && !st.sending) TouchProfiles.applyNow(ctx)
+                            else menu = true
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Padrão · ${TouchPreset.of(cfg.touchDefault)?.short ?: "Modo de ruído"}") },
+                        onClick = { menu = false; TouchProfiles.applyFor(ctx, null) },
+                    )
+                    cfg.touchApps.forEach { (pkg, preset) ->
+                        DropdownMenuItem(
+                            text = { Text("${name(pkg)} · ${TouchPreset.of(preset)?.short ?: preset}") },
+                            onClick = { menu = false; TouchProfiles.applyFor(ctx, pkg) },
+                        )
+                    }
+                }
+            }
         }
     }
 }
