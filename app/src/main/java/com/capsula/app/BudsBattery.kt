@@ -51,6 +51,8 @@ object BudsBattery {
     private const val MANAGER_INFO = 136
     private const val LOCK_TOUCHPAD = 144
     private const val SET_TOUCHPAD_OPTION = 146
+    /** Os fones avisam que o "toque e segure" com a ação personalizada foi usado. */
+    private const val TOUCH_OTHER = 147
 
     const val NOISE_OFF = 0
     const val NOISE_ANC = 1
@@ -106,6 +108,7 @@ object BudsBattery {
     }
 
     fun onDisconnected(addr: String) {
+        stopListening()
         TouchProfiles.onBudsDisconnected()
         periodic.remove(addr)?.let { handler.removeCallbacks(it) }
         levels.value = levels.value - addr
@@ -121,6 +124,8 @@ object BudsBattery {
 
     fun fetch(ctx: Context, addr: String, delayMs: Long = 0) {
         if (!BtHub.hasPermission(ctx)) return
+        // com o canal aberto pela escuta, os fones já mandam o status sozinhos
+        if (listenSocket != null && listenAddr == addr) return
         synchronized(busy) {
             if (addr in busy) return
             busy += addr
@@ -177,7 +182,7 @@ object BudsBattery {
      * Configura os toques dos fones: ação do "toque e segure" nos dois lados
      * (1 assistente, 2 ruído, 3 volume, 4 Spotify) e se os toques ficam ligados.
      */
-    fun setTouch(ctx: Context, hold: Int, touchesOn: Boolean, onDone: (Boolean) -> Unit = {}) {
+    fun setTouch(ctx: Context, left: Int, right: Int, touchesOn: Boolean, onDone: (Boolean) -> Unit = {}) {
         val addr = currentAddress() ?: return onDone(false)
         val on: Byte = if (touchesOn) 1 else 0
         send(
@@ -185,15 +190,130 @@ object BudsBattery {
             listOf(
                 // [ligado, toque, duplo, triplo, segurar, duplo na ligação, segurar na ligação]
                 frame(LOCK_TOUCHPAD, byteArrayOf(on, 1, 1, 1, 1, 1, 1)),
-                frame(SET_TOUCHPAD_OPTION, byteArrayOf(hold.toByte(), hold.toByte())),
+                frame(SET_TOUCHPAD_OPTION, byteArrayOf(left.toByte(), right.toByte())),
             ),
-            "Toques enviados (segurar=$hold, ligados=$touchesOn)", null, onDone,
+            "Toques enviados (segurar=$left/$right, ligados=$touchesOn)", null, onDone,
         )
+    }
+
+    // ---------- escuta contínua (para a ação personalizada do toque e segure) ----------
+
+    @Volatile private var listenSocket: android.bluetooth.BluetoothSocket? = null
+    @Volatile private var listenAddr: String? = null
+    @Volatile private var listenWanted = false
+    private var onHold: (() -> Unit)? = null
+
+    val listening get() = listenSocket != null
+
+    /**
+     * Mantém o canal com os fones aberto para receber o aviso do "toque e segure" personalizado.
+     * Só fica aberto enquanto um app com essa ação está na tela. Enquanto isso, as leituras de
+     * bateria e os comandos passam por este mesmo canal.
+     */
+    fun startListening(ctx: Context, hold: () -> Unit) {
+        onHold = hold
+        if (listenWanted) return
+        val addr = currentAddress() ?: return
+        listenWanted = true
+        val app = ctx.applicationContext
+        thread(name = "buds-listen") {
+            var fails = 0
+            while (listenWanted && fails < 4) {
+                var tries = 0
+                while (synchronized(busy) { addr in busy } && tries++ < 40) Thread.sleep(250)
+                synchronized(busy) { busy += addr }
+                try {
+                    val dev = app.getSystemService(BluetoothManager::class.java)?.adapter?.getRemoteDevice(addr) ?: break
+                    val socket = open(dev)
+                    listenSocket = socket
+                    listenAddr = addr
+                    synchronized(busy) { busy -= addr }
+                    socket.outputStream.write(frame(MANAGER_INFO, byteArrayOf(1, 1, Build.VERSION.SDK_INT.coerceAtMost(127).toByte())))
+                    socket.outputStream.flush()
+                    setStatus("Ouvindo o toque e segure dos fones")
+                    fails = 0
+                    val buf = ArrayList<Int>()
+                    val chunk = ByteArray(512)
+                    while (listenWanted) {
+                        val n = socket.inputStream.read(chunk)
+                        if (n <= 0) break
+                        for (i in 0 until n) buf += chunk[i].toInt() and 0xFF
+                        handleFrames(addr, buf)
+                    }
+                } catch (_: Throwable) {
+                    fails++
+                } finally {
+                    synchronized(busy) { busy -= addr }
+                    try { listenSocket?.close() } catch (_: Exception) {}
+                    listenSocket = null
+                    listenAddr = null
+                }
+                if (listenWanted) Thread.sleep(1500L * fails)
+            }
+            listenWanted = false
+        }
+    }
+
+    fun stopListening() {
+        listenWanted = false
+        try { listenSocket?.close() } catch (_: Exception) {}
+    }
+
+    /** Trata as mensagens que chegam pelo canal aberto (toque, bateria, modo de ruído). */
+    private fun handleFrames(addr: String, buf: MutableList<Int>) {
+        while (true) {
+            val start = buf.indexOf(SOM)
+            if (start < 0) { buf.clear(); return }
+            if (start > 0) repeat(start) { buf.removeAt(0) }
+            if (buf.size < 4) return
+            val size = (buf[1] or (buf[2] shl 8)) and 0x3FF
+            val total = 1 + 2 + size + 1
+            if (size < 3 || size > 1000) { buf.removeAt(0); continue }
+            if (buf.size < total) return
+            if (buf[total - 1] != EOM) { buf.removeAt(0); continue }
+            val id = buf[3]
+            val payload = buf.subList(4, 4 + size - 3).toList()
+            repeat(total) { buf.removeAt(0) }
+            when {
+                id == TOUCH_OTHER -> handler.post { onHold?.invoke() }
+                id == NOISE_UPDATE && payload.isNotEmpty() -> handler.post {
+                    levels.value[addr]?.let { levels.value = levels.value + (addr to it.copy(noise = payload[0])) }
+                }
+                id == EXT_STATUS && payload.size >= 8 -> levelsOf(payload[2], payload[3], payload[6], payload[7])?.let { lv ->
+                    handler.post {
+                        val old = levels.value[addr]
+                        val n = if (payload.size >= 13 && payload[12] in 0..3) payload[12] else old?.noise ?: -1
+                        levels.value = levels.value + (addr to lv.copy(noise = n))
+                    }
+                }
+                id == STATUS && payload.size >= 7 -> levelsOf(payload[1], payload[2], payload[5], payload[6])?.let { lv ->
+                    handler.post {
+                        val old = levels.value[addr]
+                        levels.value = levels.value + (addr to lv.copy(noise = old?.noise ?: -1))
+                    }
+                }
+            }
+        }
     }
 
     /** Abre o canal com os fones, envia os comandos e solta (uma conexão por vez). */
     private fun send(ctx: Context, addr: String, frames: List<ByteArray>, okMsg: String, failWhat: String?, onDone: (Boolean) -> Unit = {}) {
         val app = ctx.applicationContext
+        val open = listenSocket
+        if (open != null && listenAddr == addr) {
+            // o canal já está aberto (escuta do toque e segure): envia por ele
+            thread(name = "buds-cmd") {
+                val ok = try {
+                    synchronized(open) { frames.forEach { open.outputStream.write(it); open.outputStream.flush(); Thread.sleep(150) } }
+                    setStatus(okMsg)
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+                handler.post { onDone(ok) }
+            }
+            return
+        }
         thread(name = "buds-cmd") {
             // espera uma leitura em andamento terminar (o canal aceita uma conexão por vez)
             var tries = 0

@@ -534,7 +534,7 @@ fun SettingsScreen(tick: Int) {
                             )
                             ChipGroup(
                                 "Normalmente",
-                                TouchPreset.entries.filter { it != TouchPreset.OFF }.map { it.name to it.short },
+                                TouchPreset.entries.filter { it != TouchPreset.OFF && it != TouchPreset.SCREEN_OFF }.map { it.name to it.short },
                                 cfg.touchDefault,
                             ) { k -> Prefs.update { it.copy(touchDefault = k) } }
                             Text("Em apps específicos", style = MaterialTheme.typography.labelLarge)
@@ -543,6 +543,24 @@ fun SettingsScreen(tick: Int) {
                                     onChange = { k -> Prefs.update { it.copy(touchApps = it.touchApps + (pkg to k)) } },
                                     onRemove = { Prefs.update { it.copy(touchApps = it.touchApps - pkg) } },
                                 )
+                            }
+                            if (cfg.touchApps.containsValue(TouchPreset.SCREEN_OFF.name)) {
+                                var adminOn by remember(tick) { mutableStateOf(ScreenLock.adminOn(ctx)) }
+                                Text(
+                                    "\"Desligar a tela\": enquanto o app estiver aberto, a Cápsula fica conectada ao fone " +
+                                        "para ouvir o toque e segure (fecha a conexão ao sair do app ou apagar a tela).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                if (CapsuleService.instance == null && !adminOn) {
+                                    FilledTonalButton({ open(ctx, ScreenLock.requestIntent(ctx)) }) {
+                                        Text("Permitir desligar a tela")
+                                    }
+                                    Text(
+                                        "No modo sobreposição isso usa o \"administrador do dispositivo\" só para bloquear a tela. " +
+                                            "Para desinstalar a Cápsula depois, desative-o antes em Configurações → Segurança.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
                             OutlinedButton({
                                 picker = { p -> Prefs.update { it.copy(touchApps = it.touchApps + (p to (it.touchApps[p] ?: TouchPreset.VOLUME.name))) } }

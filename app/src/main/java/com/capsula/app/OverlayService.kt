@@ -135,7 +135,7 @@ class OverlayService : Service() {
             if (!Sys.screenOn.value) return
             // só consulta quando alguma função precisa saber o app aberto
             val c = Prefs.config.value
-            val needed = c.hideApps.isNotEmpty() || c.hideGames ||
+            val needed = c.hideApps.isNotEmpty() || c.hideGames || c.touchApps.isNotEmpty() ||
                 c.rules.any { it.enabled && (it.trigger == Trigger.APP_OPEN.name || it.trigger == Trigger.APP_CLOSE.name) }
             if (!needed || !hasUsageAccess(this@OverlayService)) {
                 handler.postDelayed(this, 5000)

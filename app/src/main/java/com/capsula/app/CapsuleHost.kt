@@ -283,6 +283,7 @@ class CapsuleHost(
                 handler.removeCallbacks(batteryPoll)
                 if (on) handler.post(batteryPoll)
                 ScrollControl.update(svc as? AccessibilityService, foreground)
+                TouchProfiles.onScreen(on)
             }
         }
         // ajustes de toques e rolagem
@@ -374,6 +375,7 @@ class CapsuleHost(
         if (instance === this) instance = null
         scope.cancel()
         ScrollControl.stop()
+        BudsBattery.stopListening()
         BtHub.stop(this)
         handler.removeCallbacks(batteryPoll)
         Sys.stop(this)
