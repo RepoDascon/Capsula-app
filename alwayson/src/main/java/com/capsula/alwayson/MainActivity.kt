@@ -265,6 +265,20 @@ private fun SettingsScreen(tick: Int) {
                                     "Para pulsar, o Android pede a permissão de \"Microfone\". Nada é gravado: só o volume do som que está tocando é lido.",
                                     style = MaterialTheme.typography.bodySmall,
                                 )
+                                if (cfg.ambientPulse && micOn) {
+                                    val ctx = LocalContext.current
+                                    val result = remember { AudioLevel.lastResult(ctx) }
+                                    Text(
+                                        when (result) {
+                                            true -> "Funcionando: pulsa no ritmo da música."
+                                            false -> "Seu celular não entregou o som da música (comum com fones Bluetooth). " +
+                                                "Nesses casos o ambilight pulsa num ritmo simulado; com o som no alto-falante, segue a batida."
+                                            null -> "Toque uma música com o Always On aberto: aqui vai aparecer se ele consegue seguir a batida."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (result == false) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
                     }
