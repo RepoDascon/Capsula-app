@@ -8,7 +8,35 @@ permissions:
   contents: write
 
 jobs:
+  dock:
+    # dock de música para Windows (.NET Framework 4.8: roda sem instalar nada)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar o dock
+        shell: bash
+        run: |
+          set -o pipefail
+          dotnet build dock/CapsulaDock.csproj -c Release -o dock-out 2>&1 | tee dock.log
+
+      - name: Mostrar erros do dock
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error [A-Z]+[0-9]+" dock.log | sed -E 's/^.*(dock[\\/])/\1/' | sort -u | head -40 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dock
+          path: dock-out/CapsulaDock.exe
+
   build:
+    needs: dock
+    # os APKs saem mesmo se o dock falhar
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,6 +83,18 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk Capsula-${{ github.run_number }}.apk
           cp alwayson/build/outputs/apk/release/alwayson-release.apk AlwaysOn-${{ github.run_number }}.apk
 
+      - name: Baixar o dock
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: dock
+          path: dock-out
+
+      - name: Renomear o dock
+        shell: bash
+        run: |
+          if [ -f dock-out/CapsulaDock.exe ]; then cp dock-out/CapsulaDock.exe CapsulaDock.exe; fi
+
       - uses: actions/upload-artifact@v4
         with:
           name: apks
@@ -70,6 +110,8 @@ jobs:
           body: |
             Dois apps: **Capsula** (a cápsula em volta da câmera) e **AlwaysOn** (relógio e música ao carregar).
             Baixe o .apk que quiser e instale no celular.
+            **CapsulaDock.exe**: mini player flutuante no Windows que controla a música do celular (precisa da Cápsula com "Controle pelo PC" ligado).
           files: |
             Capsula-${{ github.run_number }}.apk
             AlwaysOn-${{ github.run_number }}.apk
+            CapsulaDock.exe

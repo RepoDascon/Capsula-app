@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material3.AssistChip
 import androidx.compose.material.icons.filled.ExpandMore
@@ -230,6 +231,7 @@ fun SettingsScreen(tick: Int) {
                 },
                 Icons.Filled.SystemUpdate, 1,
             ),
+            SettingsPage("pc", "Controle pelo PC", if (cfg.pcLink) "Ligado · código ${cfg.pcCode}" else "Dock de música no Windows", Icons.Filled.Computer, 1),
             SettingsPage("status", "Status e testes", "Diagnóstico, fones e avisos de teste", Icons.Filled.Info, 1),
         )),
     )
@@ -621,6 +623,55 @@ fun SettingsScreen(tick: Int) {
                                 Spacer(Modifier.width(8.dp))
                                 Text("Outro app")
                             }
+                        }
+                    }
+                }
+                "pc" -> {
+                    item {
+                        Section("Dock de música no Windows") {
+                            Text(
+                                "Um player pequeno e flutuante no PC que mostra e controla a música do celular. " +
+                                    "Funciona com o celular e o PC na mesma rede Wi-Fi; nada sai da sua rede.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            SwitchRow("Permitir controle pelo PC", cfg.pcLink) { v ->
+                                Prefs.update { it.copy(pcLink = v, pcCode = it.pcCode.ifBlank { PcLink.newCode() }) }
+                            }
+                            if (cfg.pcLink) {
+                                val seen by PcLink.lastSeen.collectAsState()
+                                val ip = remember(tick) { PcLink.localAddress(ctx) }
+                                Text("Código de pareamento", style = MaterialTheme.typography.labelLarge)
+                                Text(
+                                    cfg.pcCode.chunked(3).joinToString(" "),
+                                    style = MaterialTheme.typography.displaySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    if (ip != null) "Endereço do celular: $ip (caso o PC não encontre sozinho)"
+                                    else "Conecte o celular ao Wi-Fi para o PC encontrar",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                Text(
+                                    if (seen > 0 && System.currentTimeMillis() - seen < 60_000) "PC conectado agora"
+                                    else "Nenhum PC conectado",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (seen > 0 && System.currentTimeMillis() - seen < 60_000) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                OutlinedButton({ Prefs.update { it.copy(pcCode = PcLink.newCode()) } }) {
+                                    Text("Gerar novo código (desconecta o PC)")
+                                }
+                            }
+                            Text("No PC", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "1. Baixe o CapsulaDock.exe na página de versões do app (o mesmo lugar dos APKs) e abra.\n" +
+                                    "2. Ele procura o celular sozinho; digite o código acima.\n" +
+                                    "3. Arraste o dock para onde quiser. Clique direito: opções e sair.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            OutlinedButton({
+                                open(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/RepoDascon/Capsula-app/releases/latest")))
+                            }) { Text("Abrir página de versões") }
                         }
                     }
                 }

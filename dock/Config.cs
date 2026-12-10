@@ -1,0 +1,101 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Globalization;
+
+namespace CapsulaDock
+{
+    /// <summary>Configurações simples em %APPDATA%\CapsulaDock\config.ini (chave=valor).</summary>
+    public class Config
+    {
+        public string Host = "";
+        public int Port = 47810;
+        public string Code = "";
+        public string Device = "";
+        public double Left = double.NaN;
+        public double Top = double.NaN;
+        public bool Topmost = true;
+        public bool Compact = false;
+
+        static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CapsulaDock");
+        static string FilePath => Path.Combine(Dir, "config.ini");
+
+        public bool Paired => !string.IsNullOrEmpty(Host) && !string.IsNullOrEmpty(Code);
+
+        public static Config Load()
+        {
+            var c = new Config();
+            try
+            {
+                if (!File.Exists(FilePath)) return c;
+                var d = new Dictionary<string, string>();
+                foreach (var line in File.ReadAllLines(FilePath))
+                {
+                    var i = line.IndexOf('=');
+                    if (i > 0) d[line.Substring(0, i).Trim()] = line.Substring(i + 1).Trim();
+                }
+                string v;
+                if (d.TryGetValue("host", out v)) c.Host = v;
+                if (d.TryGetValue("port", out v)) int.TryParse(v, out c.Port);
+                if (d.TryGetValue("code", out v)) c.Code = v;
+                if (d.TryGetValue("device", out v)) c.Device = v;
+                if (d.TryGetValue("left", out v)) double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out c.Left);
+                if (d.TryGetValue("top", out v)) double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out c.Top);
+                if (d.TryGetValue("topmost", out v)) c.Topmost = v == "1";
+                if (d.TryGetValue("compact", out v)) c.Compact = v == "1";
+                if (c.Port <= 0) c.Port = 47810;
+            }
+            catch { }
+            return c;
+        }
+
+        public void Save()
+        {
+            try
+            {
+                Directory.CreateDirectory(Dir);
+                File.WriteAllLines(FilePath, new[]
+                {
+                    "host=" + Host,
+                    "port=" + Port,
+                    "code=" + Code,
+                    "device=" + Device,
+                    "left=" + (double.IsNaN(Left) ? "" : Left.ToString(CultureInfo.InvariantCulture)),
+                    "top=" + (double.IsNaN(Top) ? "" : Top.ToString(CultureInfo.InvariantCulture)),
+                    "topmost=" + (Topmost ? "1" : "0"),
+                    "compact=" + (Compact ? "1" : "0"),
+                });
+            }
+            catch { }
+        }
+
+        // ---------- iniciar com o Windows ----------
+
+        const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        public static bool AutoStart
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKey))
+                        return k?.GetValue("CapsulaDock") != null;
+                }
+                catch { return false; }
+            }
+            set
+            {
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKey))
+                    {
+                        if (value) k.SetValue("CapsulaDock", "\"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\"");
+                        else k.DeleteValue("CapsulaDock", false);
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+}

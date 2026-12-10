@@ -1,0 +1,290 @@
+package com.capsula.app
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+
+/**
+ * Controle da música pelo PC (dock flutuante do Windows), só na rede Wi-Fi de casa.
+ *
+ * - Descoberta: o PC manda "CAPSULA_DISCOVER" por broadcast UDP na porta [DISCOVERY_PORT];
+ *   a Cápsula responde "CAPSULA|<nome do celular>|<porta>".
+ * - HTTP simples na porta [PORT], sempre com ?k=<código de pareamento>:
+ *   /state?v=N  estado atual (espera até 20 s por uma mudança se N já é a versão atual)
+ *   /art        capa em JPEG
+ *   /cmd?c=toggle|next|prev|seek|volup|voldown[&ms=]
+ * Nada sai da rede local; sem o código certo, nada é respondido.
+ */
+object PcLink {
+    const val PORT = 47810
+    const val DISCOVERY_PORT = 47811
+
+    /** Último contato do PC (para mostrar "conectado" nos ajustes). */
+    val lastSeen = MutableStateFlow(0L)
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var server: ServerSocket? = null
+    private var udp: DatagramSocket? = null
+    private var pool = Executors.newFixedThreadPool(6)
+    private var app: Context? = null
+    @Volatile private var running = false
+
+    // estado servido (protegido por lock)
+    private val lock = Object()
+    private var version = 1L
+    private var stateJson = "{}"
+    private var artJpeg: ByteArray? = null
+    private var artVersion = 0L
+    private var lastArt: Bitmap? = null
+
+    fun newCode(): String = (100000..999999).random().toString()
+
+    /** Liga ou desliga conforme os ajustes (chamado pela cápsula). */
+    fun update(ctx: Context) {
+        val c = Prefs.config.value
+        if (c.pcLink && c.pcCode.isNotBlank()) start(ctx) else stop()
+    }
+
+    private fun start(ctx: Context) {
+        if (running) return
+        running = true
+        app = ctx.applicationContext
+        if ((pool as java.util.concurrent.ThreadPoolExecutor).isShutdown) pool = Executors.newFixedThreadPool(6)
+        // acompanha a música
+        scope.launch {
+            MediaHub.info.collectLatest { m -> publish(m) }
+        }
+        thread(name = "pc-http") { serveHttp() }
+        thread(name = "pc-udp") { serveDiscovery() }
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        scope.coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+        try { server?.close() } catch (_: Exception) {}
+        try { udp?.close() } catch (_: Exception) {}
+        server = null
+        udp = null
+        synchronized(lock) { (lock as Object).notifyAll() }
+    }
+
+    /** Endereço do celular na rede Wi-Fi (para digitar no PC, se a busca automática falhar). */
+    fun localAddress(ctx: Context): String? = try {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val net = cm.activeNetwork
+        val caps = cm.getNetworkCapabilities(net)
+        if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) != true) null
+        else cm.getLinkProperties(net)?.linkAddresses?.map { it.address }?.firstOrNull { it is Inet4Address }?.hostAddress
+    } catch (_: Exception) {
+        null
+    }
+
+    // ---------- estado ----------
+
+    private fun publish(m: MediaInfo?) {
+        val ctx = app
+        val artChanged = m?.art !== lastArt
+        if (artChanged) {
+            lastArt = m?.art
+            val jpeg = m?.art?.let { bmp ->
+                try {
+                    val big = maxOf(bmp.width, bmp.height)
+                    val scaled = if (big > 300) Bitmap.createScaledBitmap(bmp, bmp.width * 300 / big, bmp.height * 300 / big, true) else bmp
+                    ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            synchronized(lock) {
+                artJpeg = jpeg
+                artVersion++
+            }
+        }
+        val o = JSONObject()
+        if (m != null) {
+            o.put("title", m.title)
+            o.put("artist", m.artist)
+            o.put("app", ctx?.let { AppInfo.load(it, m.pkg).second } ?: m.pkg)
+            o.put("playing", m.playing)
+            o.put("pos", MediaHub.position())
+            o.put("dur", m.duration)
+        }
+        o.put("has", m != null)
+        o.put("device", Build.MODEL)
+        synchronized(lock) {
+            o.put("art", if (artJpeg != null) artVersion else 0)
+            version++
+            o.put("v", version)
+            stateJson = o.toString()
+            (lock as Object).notifyAll()
+        }
+    }
+
+    // ---------- descoberta ----------
+
+    private fun serveDiscovery() {
+        try {
+            val s = DatagramSocket(null).apply {
+                reuseAddress = true
+                broadcast = true
+                bind(InetSocketAddress(DISCOVERY_PORT))
+            }
+            udp = s
+            val buf = ByteArray(256)
+            while (running) {
+                val p = DatagramPacket(buf, buf.size)
+                s.receive(p)
+                val msg = String(p.data, 0, p.length)
+                if (msg.startsWith("CAPSULA_DISCOVER")) {
+                    val reply = "CAPSULA|${Build.MODEL}|$PORT".toByteArray()
+                    s.send(DatagramPacket(reply, reply.size, p.address, p.port))
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------- HTTP ----------
+
+    private fun serveHttp() {
+        try {
+            val ss = ServerSocket()
+            ss.reuseAddress = true
+            ss.bind(InetSocketAddress(PORT))
+            server = ss
+            while (running) {
+                val sock = ss.accept()
+                try {
+                    pool.execute { handle(sock) }
+                } catch (_: Exception) {
+                    try { sock.close() } catch (_: Exception) {}
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun readLine(input: InputStream): String? {
+        val sb = StringBuilder()
+        while (true) {
+            val b = input.read()
+            if (b < 0) return if (sb.isEmpty()) null else sb.toString()
+            if (b == '\n'.code) return sb.toString().trimEnd('\r')
+            sb.append(b.toChar())
+            if (sb.length > 4096) return null
+        }
+    }
+
+    private fun handle(sock: Socket) {
+        sock.use { s ->
+            try {
+                s.soTimeout = 30_000
+                val input = s.getInputStream()
+                val out = s.getOutputStream()
+                val line = readLine(input) ?: return
+                // descarta os cabeçalhos
+                while (true) {
+                    val h = readLine(input) ?: break
+                    if (h.isEmpty()) break
+                }
+                val parts = line.split(" ")
+                if (parts.size < 2) return
+                val path = parts[1].substringBefore('?')
+                val query = parts[1].substringAfter('?', "").split('&').filter { it.contains('=') }.associate {
+                    URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('='), "UTF-8")
+                }
+                val code = Prefs.config.value.pcCode
+                if (code.isBlank() || query["k"] != code) {
+                    respond(out, 403, "text/plain", "codigo invalido".toByteArray())
+                    return
+                }
+                lastSeen.value = System.currentTimeMillis()
+                when (path) {
+                    "/hello" -> respond(out, 200, "application/json", """{"ok":true,"device":"${Build.MODEL}"}""".toByteArray())
+                    "/state" -> {
+                        val want = query["v"]?.toLongOrNull() ?: -1
+                        val json = synchronized(lock) {
+                            val until = SystemClock.elapsedRealtime() + 20_000
+                            while (running && want == version) {
+                                val left = until - SystemClock.elapsedRealtime()
+                                if (left <= 0) break
+                                (lock as Object).wait(left)
+                            }
+                            stateJson
+                        }
+                        respond(out, 200, "application/json; charset=utf-8", json.toByteArray(Charsets.UTF_8))
+                    }
+                    "/art" -> {
+                        val jpg = synchronized(lock) { artJpeg }
+                        if (jpg == null) respond(out, 404, "text/plain", ByteArray(0))
+                        else respond(out, 200, "image/jpeg", jpg)
+                    }
+                    "/cmd" -> {
+                        val c = query["c"].orEmpty()
+                        val ms = query["ms"]?.toLongOrNull()
+                        handler.post { command(c, ms) }
+                        respond(out, 200, "application/json", """{"ok":true}""".toByteArray())
+                    }
+                    else -> respond(out, 404, "text/plain", ByteArray(0))
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun command(c: String, ms: Long?) {
+        val ctx = app ?: return
+        when (c) {
+            "toggle" -> MediaHub.playPause()
+            "next" -> MediaHub.next()
+            "prev" -> MediaHub.prev()
+            "seek" -> if (ms != null) MediaHub.seekTo(ms)
+            "volup", "voldown" -> try {
+                ctx.getSystemService(AudioManager::class.java).adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    if (c == "volup") AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+                    AudioManager.FLAG_SHOW_UI,
+                )
+            } catch (_: Exception) {
+            }
+        }
+        // a posição muda ao pular/buscar: manda o estado de novo
+        handler.postDelayed({ publish(MediaHub.info.value) }, 700)
+    }
+
+    private fun respond(out: OutputStream, code: Int, type: String, body: ByteArray) {
+        val status = when (code) { 200 -> "OK"; 403 -> "Forbidden"; else -> "Not Found" }
+        val head = "HTTP/1.1 $code $status\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\n" +
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+        out.write(head.toByteArray())
+        out.write(body)
+        out.flush()
+    }
+}

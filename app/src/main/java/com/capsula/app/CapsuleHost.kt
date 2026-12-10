@@ -292,6 +292,13 @@ class CapsuleHost(
                 TouchProfiles.onConfigChanged()
             }
         }
+        // controle pelo PC (dock do Windows)
+        scope.launch {
+            Prefs.config.map { it.pcLink to it.pcCode }.distinctUntilChanged().collect {
+                PcLink.stop()
+                PcLink.update(this@CapsuleHost)
+            }
+        }
         scope.launch {
             Prefs.config.map { it.scrollApps }.distinctUntilChanged().collect {
                 ScrollControl.update(svc as? AccessibilityService, foreground)
@@ -376,6 +383,7 @@ class CapsuleHost(
         scope.cancel()
         ScrollControl.stop()
         BudsBattery.stopListening()
+        PcLink.stop()
         BtHub.stop(this)
         handler.removeCallbacks(batteryPoll)
         Sys.stop(this)

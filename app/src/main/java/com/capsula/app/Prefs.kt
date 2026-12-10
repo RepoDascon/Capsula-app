@@ -122,6 +122,9 @@ data class Config(
     val touchApps: Map<String, String> = emptyMap(),
     // apps em que os toques do fone rolam a tela (Reels, TikTok…)
     val scrollApps: List<String> = emptyList(),
+    // controle da música pelo PC (dock do Windows), com código de pareamento
+    val pcLink: Boolean = false,
+    val pcCode: String = "",
 )
 
 object Prefs {
@@ -215,6 +218,8 @@ object Prefs {
         put("touchDefault", c.touchDefault)
         put("touchApps", JSONObject().apply { c.touchApps.forEach { (k, v) -> put(k, v) } })
         put("scrollApps", strings(c.scrollApps))
+        put("pcLink", c.pcLink)
+        put("pcCode", c.pcCode)
         put("rules", JSONArray().apply {
             c.rules.forEach {
                 put(
@@ -296,6 +301,8 @@ object Prefs {
             touchDefault = o.optString("touchDefault", d.touchDefault),
             touchApps = o.optJSONObject("touchApps")?.let { j -> j.keys().asSequence().associateWith { j.getString(it) } } ?: d.touchApps,
             scrollApps = strings(o.optJSONArray("scrollApps"), d.scrollApps),
+            pcLink = o.optBoolean("pcLink", d.pcLink),
+            pcCode = o.optString("pcCode", d.pcCode),
             rules = if (rl == null) emptyList() else List(rl.length()) {
                 val j = rl.getJSONObject(it)
                 Rule(
