@@ -208,12 +208,7 @@ fun AlwaysOnScreen(manual: Boolean, onExit: (byUser: Boolean) -> Unit, onUnlock:
         // fundo ambilight com as cores da capa (desligado no modo noturno)
         val ambientColors = albumColors
         if (cfg.ambient && !night && m != null && ambientColors != null) {
-            AmbientBackground(ambientColors, m.playing, cfg.ambientPulse)
-        }
-        val pulseOn = cfg.ambient && cfg.ambientPulse && !night && m?.playing == true
-        DisposableEffect(pulseOn) {
-            if (pulseOn) AudioLevel.start(ctx) else AudioLevel.stop()
-            onDispose { AudioLevel.stop() }
+            AmbientBackground(ambientColors, m.playing)
         }
 
         val landscape = maxWidth > maxHeight

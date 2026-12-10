@@ -126,7 +126,6 @@ private fun SettingsScreen(tick: Int) {
     val overlayOn = remember(tick) { Settings.canDrawOverlays(ctx) }
     val notifOn = remember(tick) { NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName) }
     val postLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    var micOn by remember(tick) { mutableStateOf(AudioLevel.hasPermission(ctx)) }
     var photosOn by remember(tick) { mutableStateOf(hasPhotos(ctx)) }
     var calendarOn by remember(tick) { mutableStateOf(hasCalendar(ctx)) }
     val photosLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -136,10 +135,6 @@ private fun SettingsScreen(tick: Int) {
     val calendarLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         calendarOn = ok
         if (ok) Prefs.update { it.copy(pageCalendar = true) }
-    }
-    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        micOn = ok
-        if (ok) Prefs.update { it.copy(ambientPulse = true) }
     }
 
     val upd by Updater.state.collectAsState()
@@ -256,30 +251,6 @@ private fun SettingsScreen(tick: Int) {
                     item {
                         Section("Ambilight") {
                             SwitchRow("Bordas com as cores da capa do álbum", cfg.ambient) { v -> Prefs.update { it.copy(ambient = v) } }
-                            if (cfg.ambient) {
-                                SwitchRow("Pulsar com a música", cfg.ambientPulse && micOn) { v ->
-                                    if (v && !micOn) micLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    else Prefs.update { it.copy(ambientPulse = v) }
-                                }
-                                Text(
-                                    "Para pulsar, o Android pede a permissão de \"Microfone\". Nada é gravado: só o volume do som que está tocando é lido.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                if (cfg.ambientPulse && micOn) {
-                                    val ctx = LocalContext.current
-                                    val result = remember { AudioLevel.lastResult(ctx) }
-                                    Text(
-                                        when (result) {
-                                            true -> "Funcionando: pulsa no ritmo da música."
-                                            false -> "Seu celular não entregou o som da música (comum com fones Bluetooth). " +
-                                                "Nesses casos o ambilight pulsa num ritmo simulado; com o som no alto-falante, segue a batida."
-                                            null -> "Toque uma música com o Always On aberto: aqui vai aparecer se ele consegue seguir a batida."
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (result == false) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
-                                    )
-                                }
-                            }
                         }
                     }
                     item {
