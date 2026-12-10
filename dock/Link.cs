@@ -31,6 +31,8 @@ namespace CapsulaDock
         public long Dur;
         public long Art;
         public string Device = "";
+        public int Vol = -1;
+        public int VolMax = 15;
         public DateTime ReceivedAt;
 
         /// <summary>Posição estimada agora (o celular só manda quando algo muda).</summary>
@@ -159,6 +161,8 @@ namespace CapsulaDock
                 Dur = Convert.ToInt64(g("dur") ?? 0),
                 Art = Convert.ToInt64(g("art") ?? 0),
                 Device = Convert.ToString(g("device") ?? ""),
+                Vol = Convert.ToInt32(g("vol") ?? -1),
+                VolMax = Math.Max(1, Convert.ToInt32(g("volMax") ?? 15)),
                 ReceivedAt = DateTime.UtcNow,
             };
         }

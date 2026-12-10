@@ -37,7 +37,7 @@ import kotlin.concurrent.thread
  * - HTTP simples na porta [PORT], sempre com ?k=<código de pareamento>:
  *   /state?v=N  estado atual (espera até 20 s por uma mudança se N já é a versão atual)
  *   /art        capa em JPEG
- *   /cmd?c=toggle|next|prev|seek|volup|voldown[&ms=]
+ *   /cmd?c=toggle|next|prev|seek|vol|mute|volup|voldown[&ms= ou &v=]
  * Nada sai da rede local; sem o código certo, nada é respondido.
  */
 object PcLink {
@@ -80,6 +80,15 @@ object PcLink {
         scope.launch {
             MediaHub.info.collectLatest { m -> publish(m) }
         }
+        // volume mudou (botões, outro app): avisa o PC
+        try {
+            androidx.core.content.ContextCompat.registerReceiver(
+                ctx.applicationContext, volumeReceiver,
+                android.content.IntentFilter("android.media.VOLUME_CHANGED_ACTION"),
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+            )
+        } catch (_: Exception) {
+        }
         thread(name = "pc-http") { serveHttp() }
         thread(name = "pc-udp") { serveDiscovery() }
     }
@@ -88,6 +97,7 @@ object PcLink {
         if (!running) return
         running = false
         scope.coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
+        try { app?.unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
         try { server?.close() } catch (_: Exception) {}
         try { udp?.close() } catch (_: Exception) {}
         server = null
@@ -107,6 +117,15 @@ object PcLink {
     }
 
     // ---------- estado ----------
+
+    private val volumeReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: android.content.Intent?) {
+            if (i?.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
+            handler.removeCallbacks(republish)
+            handler.postDelayed(republish, 150)
+        }
+    }
+    private val republish = Runnable { publish(MediaHub.info.value) }
 
     private fun publish(m: MediaInfo?) {
         val ctx = app
@@ -137,6 +156,14 @@ object PcLink {
             o.put("dur", m.duration)
         }
         o.put("has", m != null)
+        try {
+            val am = ctx?.getSystemService(AudioManager::class.java)
+            if (am != null) {
+                o.put("vol", am.getStreamVolume(AudioManager.STREAM_MUSIC))
+                o.put("volMax", am.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
+            }
+        } catch (_: Exception) {
+        }
         o.put("device", Build.MODEL)
         synchronized(lock) {
             o.put("art", if (artJpeg != null) artVersion else 0)
@@ -248,7 +275,7 @@ object PcLink {
                     }
                     "/cmd" -> {
                         val c = query["c"].orEmpty()
-                        val ms = query["ms"]?.toLongOrNull()
+                        val ms = query["ms"]?.toLongOrNull() ?: query["v"]?.toLongOrNull()
                         handler.post { command(c, ms) }
                         respond(out, 200, "application/json", """{"ok":true}""".toByteArray())
                     }
@@ -266,6 +293,17 @@ object PcLink {
             "next" -> MediaHub.next()
             "prev" -> MediaHub.prev()
             "seek" -> if (ms != null) MediaHub.seekTo(ms)
+            "vol" -> try {
+                val am = ctx.getSystemService(AudioManager::class.java)
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, (ms ?: 0).toInt().coerceIn(0, max), 0)
+            } catch (_: Exception) {
+            }
+            "mute" -> try {
+                ctx.getSystemService(AudioManager::class.java)
+                    .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
+            } catch (_: Exception) {
+            }
             "volup", "voldown" -> try {
                 ctx.getSystemService(AudioManager::class.java).adjustStreamVolume(
                     AudioManager.STREAM_MUSIC,
@@ -275,8 +313,9 @@ object PcLink {
             } catch (_: Exception) {
             }
         }
-        // a posição muda ao pular/buscar: manda o estado de novo
-        handler.postDelayed({ publish(MediaHub.info.value) }, 700)
+        // a posição muda ao pular/buscar e o volume ao ajustar: manda o estado de novo
+        handler.removeCallbacks(republish)
+        handler.postDelayed(republish, if (c.startsWith("vol") || c == "mute") 150 else 700)
     }
 
     private fun respond(out: OutputStream, code: Int, type: String, body: ByteArray) {

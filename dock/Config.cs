@@ -16,6 +16,12 @@ namespace CapsulaDock
         public double Top = double.NaN;
         public bool Topmost = true;
         public bool Compact = false;
+        /// <summary>FREE (arrastar) ou canto/meio: TL, TC, TR, BL, BC, BR.</summary>
+        public string Anchor = "FREE";
+        public bool ShowVolume = true;
+        public bool AlbumColor = true;
+        public bool Notify = false;
+        public bool Hotkeys = true;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CapsulaDock");
         static string FilePath => Path.Combine(Dir, "config.ini");
@@ -43,6 +49,11 @@ namespace CapsulaDock
                 if (d.TryGetValue("top", out v)) double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out c.Top);
                 if (d.TryGetValue("topmost", out v)) c.Topmost = v == "1";
                 if (d.TryGetValue("compact", out v)) c.Compact = v == "1";
+                if (d.TryGetValue("anchor", out v) && v.Length > 0) c.Anchor = v;
+                if (d.TryGetValue("volume", out v)) c.ShowVolume = v == "1";
+                if (d.TryGetValue("album", out v)) c.AlbumColor = v == "1";
+                if (d.TryGetValue("notify", out v)) c.Notify = v == "1";
+                if (d.TryGetValue("hotkeys", out v)) c.Hotkeys = v == "1";
                 if (c.Port <= 0) c.Port = 47810;
             }
             catch { }
@@ -64,6 +75,11 @@ namespace CapsulaDock
                     "top=" + (double.IsNaN(Top) ? "" : Top.ToString(CultureInfo.InvariantCulture)),
                     "topmost=" + (Topmost ? "1" : "0"),
                     "compact=" + (Compact ? "1" : "0"),
+                    "anchor=" + Anchor,
+                    "volume=" + (ShowVolume ? "1" : "0"),
+                    "album=" + (AlbumColor ? "1" : "0"),
+                    "notify=" + (Notify ? "1" : "0"),
+                    "hotkeys=" + (Hotkeys ? "1" : "0"),
                 });
             }
             catch { }

@@ -19,6 +19,9 @@ jobs:
         run: |
           set -o pipefail
           dotnet build dock/CapsulaDock.csproj -c Release -o dock-out 2>&1 | tee dock.log
+          # versão do dock, para o dock instalado saber se há atualização
+          sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' dock/CapsulaDock.csproj | tr -d '\r\n ' > dock-out/dock-version.txt
+          cat dock-out/dock-version.txt
 
       - name: Mostrar erros do dock
         if: failure()
@@ -31,7 +34,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dock
-          path: dock-out/CapsulaDock.exe
+          path: |
+            dock-out/CapsulaDock.exe
+            dock-out/dock-version.txt
 
   build:
     needs: dock
@@ -94,6 +99,7 @@ jobs:
         shell: bash
         run: |
           if [ -f dock-out/CapsulaDock.exe ]; then cp dock-out/CapsulaDock.exe CapsulaDock.exe; fi
+          if [ -f dock-out/dock-version.txt ]; then cp dock-out/dock-version.txt dock-version.txt; fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -115,3 +121,4 @@ jobs:
             Capsula-${{ github.run_number }}.apk
             AlwaysOn-${{ github.run_number }}.apk
             CapsulaDock.exe
+            dock-version.txt

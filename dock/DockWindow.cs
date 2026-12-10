@@ -1,12 +1,15 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -17,33 +20,43 @@ namespace CapsulaDock
     public class DockWindow : Window
     {
         // ícones da fonte Segoe MDL2 Assets (vem no Windows 10 e 11)
-        const string GPrev = "", GNext = "", GPlay = "", GPause = "", GMusic = "", GClose = "";
+        const string GPrev = "", GNext = "", GPlay = "", GPause = "", GMusic = "",
+            GClose = "", GVolume = "", GMute = "";
         static readonly FontFamily Icons = new FontFamily("Segoe MDL2 Assets");
         static readonly FontFamily Ui = new FontFamily("Segoe UI Variable Text, Segoe UI");
         static readonly Brush White = Brushes.White;
         static readonly Brush Soft = new SolidColorBrush(Color.FromArgb(0xB3, 0xFF, 0xFF, 0xFF));
         static readonly Brush Faint = new SolidColorBrush(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
         static readonly Brush Hover = new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+        static readonly Color BaseColor = Color.FromArgb(0xF2, 0x1C, 0x1B, 0x21);
 
         readonly Config cfg = Config.Load();
         readonly Border card;
+        readonly SolidColorBrush cardBrush = new SolidColorBrush(BaseColor);
         readonly Grid player;
         readonly StackPanel pair;
         // player
         readonly Border art;
-        readonly TextBlock artGlyph, title, subtitle, playGlyph;
+        readonly TextBlock artGlyph, title, subtitle, playGlyph, volGlyph;
         readonly StackPanel info;
-        readonly Grid progress;
-        readonly Border progressFill;
+        readonly Grid progress, volumeRow, volumeBar;
+        readonly Border progressFill, volumeFill;
         // pareamento
         readonly TextBlock pairStatus;
         readonly TextBox hostBox, codeBox;
+        // menu
+        MenuItem updateItem, anchorMenu;
 
         MediaState state;
         long artVersion = -1;
-        bool closing;
+        string lastTitle;
+        bool closing, draggingVolume;
+        DateTime volumeSentAt = DateTime.MinValue;
+        int volumeLocal = -1;
+        Color? albumTint;
         CancellationTokenSource cts = new CancellationTokenSource();
         System.Windows.Forms.NotifyIcon tray;
+        UpdateInfo update;
         readonly DispatcherTimer saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
 
         public DockWindow()
@@ -61,7 +74,7 @@ namespace CapsulaDock
             card = new Border
             {
                 CornerRadius = new CornerRadius(18),
-                Background = new SolidColorBrush(Color.FromArgb(0xF2, 0x1C, 0x1B, 0x21)),
+                Background = cardBrush,
                 BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(14),
@@ -73,11 +86,8 @@ namespace CapsulaDock
 
             // ---------- player ----------
             player = new Grid { Margin = new Thickness(10) };
-            player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            player.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            player.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (int i = 0; i < 3; i++) player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (int i = 0; i < 3; i++) player.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             art = new Border { Width = 56, Height = 56, CornerRadius = new CornerRadius(12), Background = Faint, ClipToBounds = true };
             artGlyph = new TextBlock
@@ -86,7 +96,6 @@ namespace CapsulaDock
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             };
             art.Child = artGlyph;
-            Grid.SetColumn(art, 0);
             player.Children.Add(art);
 
             info = new StackPanel { Width = 170, Margin = new Thickness(12, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -99,19 +108,8 @@ namespace CapsulaDock
 
             var controls = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             controls.Children.Add(IconButton(GPrev, 34, false, () => Cmd("prev")));
-            var play = IconButton(GPlay, 42, true, () =>
-            {
-                Cmd("toggle");
-                if (state != null)
-                {
-                    // resposta imediata; o celular confirma em seguida
-                    state.Pos = state.PosNow;
-                    state.ReceivedAt = DateTime.UtcNow;
-                    state.Playing = !state.Playing;
-                    Render();
-                }
-            });
-            playGlyph = (TextBlock)((Border)play).Child;
+            var play = IconButton(GPlay, 42, true, TogglePlay);
+            playGlyph = (TextBlock)play.Child;
             play.Margin = new Thickness(6, 0, 6, 0);
             controls.Children.Add(play);
             controls.Children.Add(IconButton(GNext, 34, false, () => Cmd("next")));
@@ -119,14 +117,8 @@ namespace CapsulaDock
             player.Children.Add(controls);
 
             // barra de progresso (clique para pular)
-            progress = new Grid { Height = 10, Margin = new Thickness(0, 8, 0, -4), Cursor = Cursors.Hand, Background = Brushes.Transparent };
-            progress.Children.Add(new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Background = Faint, VerticalAlignment = VerticalAlignment.Center });
-            progressFill = new Border
-            {
-                Height = 3, CornerRadius = new CornerRadius(1.5), Background = White,
-                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Width = 0,
-            };
-            progress.Children.Add(progressFill);
+            progress = Bar(out progressFill);
+            progress.Margin = new Thickness(0, 8, 0, -2);
             progress.MouseLeftButtonDown += (s, e) =>
             {
                 e.Handled = true;
@@ -140,6 +132,37 @@ namespace CapsulaDock
             Grid.SetRow(progress, 1);
             Grid.SetColumnSpan(progress, 3);
             player.Children.Add(progress);
+
+            // volume do celular (arraste na barra; o ícone silencia)
+            volumeRow = new Grid { Margin = new Thickness(0, 6, 0, -2) };
+            volumeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            volumeRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var volButton = IconButton(GVolume, 26, false, () => Cmd("mute"));
+            volGlyph = (TextBlock)volButton.Child;
+            volumeRow.Children.Add(volButton);
+            volumeBar = Bar(out volumeFill);
+            volumeBar.Margin = new Thickness(6, 0, 4, 0);
+            Grid.SetColumn(volumeBar, 1);
+            volumeRow.Children.Add(volumeBar);
+            volumeBar.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true;
+                draggingVolume = true;
+                volumeBar.CaptureMouse();
+                SetVolumeFrom(e.GetPosition(volumeBar).X, false);
+            };
+            volumeBar.MouseMove += (s, e) => { if (draggingVolume) SetVolumeFrom(e.GetPosition(volumeBar).X, false); };
+            volumeBar.MouseLeftButtonUp += (s, e) =>
+            {
+                if (!draggingVolume) return;
+                e.Handled = true;
+                SetVolumeFrom(e.GetPosition(volumeBar).X, true);
+                draggingVolume = false;
+                volumeBar.ReleaseMouseCapture();
+            };
+            Grid.SetRow(volumeRow, 2);
+            Grid.SetColumnSpan(volumeRow, 3);
+            player.Children.Add(volumeRow);
             root.Children.Add(player);
 
             // ---------- pareamento ----------
@@ -168,10 +191,16 @@ namespace CapsulaDock
             root.Children.Add(pair);
 
             // ---------- janela ----------
-            card.MouseLeftButtonDown += (s, e) => { try { DragMove(); } catch { } };
+            card.MouseLeftButtonDown += (s, e) =>
+            {
+                // arrastar solta a posição fixa
+                if (cfg.Anchor != "FREE") { cfg.Anchor = "FREE"; cfg.Save(); RefreshAnchorMenu(); }
+                try { DragMove(); } catch { }
+            };
             card.MouseWheel += (s, e) => Cmd(e.Delta > 0 ? "volup" : "voldown");
             card.ContextMenu = BuildMenu();
             LocationChanged += (s, e) => { saveTimer.Stop(); saveTimer.Start(); };
+            SizeChanged += (s, e) => ApplyAnchor();
             saveTimer.Tick += (s, e) =>
             {
                 saveTimer.Stop();
@@ -180,16 +209,23 @@ namespace CapsulaDock
                 cfg.Save();
             };
             Loaded += (s, e) => PlaceOnScreen();
+            SourceInitialized += (s, e) =>
+            {
+                HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
+                SetHotkeys(cfg.Hotkeys);
+            };
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (s, e) => Dispatcher.BeginInvoke(new Action(ApplyAnchor));
             Closing += (s, e) => { if (!closing) { e.Cancel = true; Hide(); } };
 
             var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-            tick.Tick += (s, e) => RenderProgress();
+            tick.Tick += (s, e) => { RenderProgress(); if (!draggingVolume) RenderVolume(); };
             tick.Start();
 
             SetupTray();
             ApplyCompact();
             if (cfg.Paired) ShowPlayer(); else ShowPair();
             Loop();
+            CheckUpdates();
         }
 
         // ---------- montagem da interface ----------
@@ -202,6 +238,20 @@ namespace CapsulaDock
             Foreground = White, CaretBrush = White, BorderThickness = new Thickness(0),
             Padding = new Thickness(8, 6, 8, 6), FontSize = 13,
         };
+
+        /// <summary>Barra fina (trilho + preenchimento) com área de clique maior.</summary>
+        static Grid Bar(out Border fill)
+        {
+            var g = new Grid { Height = 12, Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            g.Children.Add(new Border { Height = 4, CornerRadius = new CornerRadius(2), Background = Faint, VerticalAlignment = VerticalAlignment.Center });
+            fill = new Border
+            {
+                Height = 4, CornerRadius = new CornerRadius(2), Background = White,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Width = 0,
+            };
+            g.Children.Add(fill);
+            return g;
+        }
 
         /// <summary>Botão redondo com ícone (o de play é branco com ícone preto).</summary>
         static Border IconButton(string glyph, double size, bool primary, Action onClick)
@@ -241,38 +291,82 @@ namespace CapsulaDock
             return b;
         }
 
+        static readonly string[][] Anchors =
+        {
+            new[] { "FREE", "Livre (arrastar)" },
+            new[] { "TL", "Em cima, à esquerda" },
+            new[] { "TC", "Em cima, no meio" },
+            new[] { "TR", "Em cima, à direita" },
+            new[] { "BL", "Embaixo, à esquerda" },
+            new[] { "BC", "Embaixo, no meio" },
+            new[] { "BR", "Embaixo, à direita" },
+        };
+
+        MenuItem Check(string header, bool value, Action<bool> onChange)
+        {
+            var m = new MenuItem { Header = header, IsCheckable = true, IsChecked = value };
+            m.Click += (s, e) => { onChange(m.IsChecked); cfg.Save(); };
+            return m;
+        }
+
         ContextMenu BuildMenu()
         {
             var m = new ContextMenu();
-            var top = new MenuItem { Header = "Sempre por cima", IsCheckable = true, IsChecked = cfg.Topmost };
-            top.Click += (s, e) => { cfg.Topmost = top.IsChecked; Topmost = cfg.Topmost; cfg.Save(); };
-            var compact = new MenuItem { Header = "Modo compacto", IsCheckable = true, IsChecked = cfg.Compact };
-            compact.Click += (s, e) => { cfg.Compact = compact.IsChecked; cfg.Save(); ApplyCompact(); };
+            anchorMenu = new MenuItem { Header = "Posição na tela" };
+            foreach (var a in Anchors)
+            {
+                var key = a[0];
+                var item = new MenuItem { Header = a[1], IsCheckable = true, Tag = key };
+                item.Click += (s, e) =>
+                {
+                    cfg.Anchor = key;
+                    cfg.Save();
+                    RefreshAnchorMenu();
+                    ApplyAnchor();
+                };
+                anchorMenu.Items.Add(item);
+            }
+            RefreshAnchorMenu();
+            m.Items.Add(anchorMenu);
+            m.Items.Add(Check("Sempre por cima", cfg.Topmost, v => { cfg.Topmost = v; Topmost = v; }));
+            m.Items.Add(Check("Modo compacto", cfg.Compact, v => { cfg.Compact = v; ApplyCompact(); }));
+            m.Items.Add(Check("Mostrar volume", cfg.ShowVolume, v => { cfg.ShowVolume = v; ApplyCompact(); }));
+            m.Items.Add(Check("Fundo com a cor do álbum", cfg.AlbumColor, v => { cfg.AlbumColor = v; ApplyAlbumColor(); }));
+            m.Items.Add(new Separator());
+            m.Items.Add(Check("Avisar ao trocar de música", cfg.Notify, v => cfg.Notify = v));
+            m.Items.Add(Check("Atalhos: Ctrl+Alt+Espaço / ← → / ↑ ↓", cfg.Hotkeys, v => { cfg.Hotkeys = v; SetHotkeys(v); }));
             var auto = new MenuItem { Header = "Iniciar com o Windows", IsCheckable = true, IsChecked = Config.AutoStart };
             auto.Click += (s, e) => Config.AutoStart = auto.IsChecked;
-            var repair = new MenuItem { Header = "Conectar a outro celular…" };
-            repair.Click += (s, e) => ShowPair();
-            var hide = new MenuItem { Header = "Esconder (fica na bandeja)" };
-            hide.Click += (s, e) => Hide();
-            var exit = new MenuItem { Header = "Sair" };
-            exit.Click += (s, e) => Quit();
-            m.Items.Add(top);
-            m.Items.Add(compact);
             m.Items.Add(auto);
             m.Items.Add(new Separator());
+            updateItem = new MenuItem { Header = "Atualizar o dock", Visibility = Visibility.Collapsed, FontWeight = FontWeights.SemiBold };
+            updateItem.Click += (s, e) => ApplyUpdate();
+            m.Items.Add(updateItem);
+            var repair = new MenuItem { Header = "Conectar a outro celular…" };
+            repair.Click += (s, e) => ShowPair();
             m.Items.Add(repair);
+            var hide = new MenuItem { Header = "Esconder (fica na bandeja)" };
+            hide.Click += (s, e) => Hide();
             m.Items.Add(hide);
+            var exit = new MenuItem { Header = "Sair" };
+            exit.Click += (s, e) => Quit();
             m.Items.Add(exit);
             return m;
         }
 
+        void RefreshAnchorMenu()
+        {
+            if (anchorMenu == null) return;
+            foreach (var o in anchorMenu.Items)
+            {
+                var i = o as MenuItem;
+                if (i != null) i.IsChecked = (string)i.Tag == cfg.Anchor;
+            }
+        }
+
         void SetupTray()
         {
-            tray = new System.Windows.Forms.NotifyIcon
-            {
-                Text = "Capsula Dock",
-                Visible = true,
-            };
+            tray = new System.Windows.Forms.NotifyIcon { Text = "Capsula Dock", Visible = true };
             try { tray.Icon = System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location); }
             catch { tray.Icon = System.Drawing.SystemIcons.Application; }
             var menu = new System.Windows.Forms.ContextMenuStrip();
@@ -281,18 +375,20 @@ namespace CapsulaDock
             menu.Items.Add("Sair", null, (s, e) => Quit());
             tray.ContextMenuStrip = menu;
             tray.MouseClick += (s, e) => { if (e.Button == System.Windows.Forms.MouseButtons.Left) ToggleVisible(); };
+            tray.BalloonTipClicked += (s, e) => { if (update != null) ApplyUpdate(); else { Show(); Activate(); } };
         }
 
         void ToggleVisible()
         {
             if (IsVisible) Hide();
-            else { Show(); Activate(); }
+            else { Show(); Activate(); ApplyAnchor(); }
         }
 
         void Quit()
         {
             closing = true;
             cts.Cancel();
+            SetHotkeys(false);
             cfg.Left = Left;
             cfg.Top = Top;
             cfg.Save();
@@ -300,15 +396,17 @@ namespace CapsulaDock
             Application.Current.Shutdown();
         }
 
+        // ---------- posição ----------
+
         void PlaceOnScreen()
         {
+            if (cfg.Anchor != "FREE") { ApplyAnchor(); return; }
             var wa = SystemParameters.WorkArea;
             if (double.IsNaN(cfg.Left) || double.IsNaN(cfg.Top) ||
                 cfg.Left < SystemParameters.VirtualScreenLeft - 50 || cfg.Top < SystemParameters.VirtualScreenTop - 50 ||
                 cfg.Left > SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 80 ||
                 cfg.Top > SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 60)
             {
-                // canto inferior direito, acima da barra de tarefas
                 Left = wa.Right - ActualWidth - 8;
                 Top = wa.Bottom - ActualHeight - 8;
             }
@@ -319,10 +417,28 @@ namespace CapsulaDock
             }
         }
 
+        /// <summary>Encosta o dock no canto/meio escolhido da tela em que ele está (acima da barra de tarefas).</summary>
+        void ApplyAnchor()
+        {
+            if (cfg.Anchor == "FREE" || cfg.Anchor.Length != 2 || !IsLoaded) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var wa = System.Windows.Forms.Screen.FromHandle(hwnd).WorkingArea; // em pixels
+            var src = PresentationSource.FromVisual(this);
+            var m = src?.CompositionTarget?.TransformFromDevice ?? Matrix.Identity;
+            var tl = m.Transform(new Point(wa.Left, wa.Top));
+            var br = m.Transform(new Point(wa.Right, wa.Bottom));
+            double w = ActualWidth, h = ActualHeight;
+            var v = cfg.Anchor[0];
+            var hz = cfg.Anchor[1];
+            Left = hz == 'L' ? tl.X : hz == 'C' ? (tl.X + br.X - w) / 2 : br.X - w;
+            Top = v == 'T' ? tl.Y : br.Y - h;
+        }
+
         void ApplyCompact()
         {
             info.Visibility = cfg.Compact ? Visibility.Collapsed : Visibility.Visible;
             progress.Visibility = cfg.Compact ? Visibility.Collapsed : Visibility.Visible;
+            volumeRow.Visibility = cfg.ShowVolume && !cfg.Compact ? Visibility.Visible : Visibility.Collapsed;
             art.Width = art.Height = cfg.Compact ? 42 : 56;
             art.Margin = new Thickness(0, 0, cfg.Compact ? 8 : 0, 0);
         }
@@ -343,6 +459,67 @@ namespace CapsulaDock
             pairStatus.Text = message ?? "Na Cápsula, abra Controle pelo PC e ligue a opção. O celular e o PC precisam estar no mesmo Wi-Fi.";
             if (string.IsNullOrEmpty(cfg.Host)) Discover();
             codeBox.Focus();
+        }
+
+        // ---------- atalhos de teclado (funcionam com qualquer programa aberto) ----------
+
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint mods, uint vk);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+        const uint ModAlt = 0x1, ModCtrl = 0x2, ModNoRepeat = 0x4000;
+        // id, tecla virtual, comando
+        static readonly int[] HotIds = { 1, 2, 3, 4, 5 };
+        static readonly uint[] HotVks = { 0x20, 0x27, 0x25, 0x26, 0x28 }; // espaço, →, ←, ↑, ↓
+        static readonly string[] HotCmds = { "toggle", "next", "prev", "volup", "voldown" };
+
+        void SetHotkeys(bool on)
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            if (h == IntPtr.Zero) return;
+            for (int i = 0; i < HotIds.Length; i++)
+            {
+                UnregisterHotKey(h, HotIds[i]);
+                if (on) RegisterHotKey(h, HotIds[i], ModCtrl | ModAlt | (HotCmds[i].StartsWith("vol") ? 0u : ModNoRepeat), HotVks[i]);
+            }
+        }
+
+        IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == 0x0312) // WM_HOTKEY
+            {
+                var i = Array.IndexOf(HotIds, wParam.ToInt32());
+                if (i >= 0)
+                {
+                    if (HotCmds[i] == "toggle") TogglePlay(); else Cmd(HotCmds[i]);
+                    handled = true;
+                }
+            }
+            return IntPtr.Zero;
+        }
+
+        // ---------- atualização ----------
+
+        async void CheckUpdates()
+        {
+            while (!closing)
+            {
+                var u = await Updater.Check();
+                if (u != null && (update == null || u.Version > update.Version))
+                {
+                    update = u;
+                    updateItem.Header = "Atualizar o dock (versão " + u.Version + ")";
+                    updateItem.Visibility = Visibility.Visible;
+                    tray?.ShowBalloonTip(6000, "Nova versão do Capsula Dock", "Clique aqui (ou no menu do dock) para atualizar.", System.Windows.Forms.ToolTipIcon.Info);
+                }
+                await Task.Delay(TimeSpan.FromHours(6));
+            }
+        }
+
+        async void ApplyUpdate()
+        {
+            if (update == null) return;
+            updateItem.Header = "Baixando a atualização…";
+            if (await Updater.Apply(update)) Quit();
+            else updateItem.Header = "Não deu para atualizar — tente de novo";
         }
 
         // ---------- pareamento ----------
@@ -387,8 +564,7 @@ namespace CapsulaDock
             cfg.Device = name;
             cfg.Save();
             ShowPlayer();
-            // recomeça a escuta já com os novos dados
-            cts.Cancel();
+            cts.Cancel(); // recomeça a escuta já com os novos dados
         }
 
         // ---------- comunicação ----------
@@ -396,6 +572,33 @@ namespace CapsulaDock
         void Cmd(string c, long? ms = null)
         {
             if (cfg.Paired) Link.Command(cfg, c, ms);
+        }
+
+        void TogglePlay()
+        {
+            Cmd("toggle");
+            if (state == null) return;
+            // resposta imediata; o celular confirma em seguida
+            state.Pos = state.PosNow;
+            state.ReceivedAt = DateTime.UtcNow;
+            state.Playing = !state.Playing;
+            Render();
+        }
+
+        void SetVolumeFrom(double x, bool final)
+        {
+            var st = state;
+            if (st == null || st.Vol < 0 || volumeBar.ActualWidth <= 0) return;
+            var v = (int)Math.Round(Math.Max(0, Math.Min(1, x / volumeBar.ActualWidth)) * st.VolMax);
+            var changed = v != volumeLocal;
+            volumeLocal = v;
+            RenderVolume();
+            // não inunda o celular enquanto arrasta
+            if (final || (changed && (DateTime.UtcNow - volumeSentAt).TotalMilliseconds > 120))
+            {
+                volumeSentAt = DateTime.UtcNow;
+                Cmd("vol", v);
+            }
         }
 
         async void Loop()
@@ -417,6 +620,7 @@ namespace CapsulaDock
                     fails = 0;
                     version = st.Version;
                     state = st;
+                    if (!draggingVolume) volumeLocal = -1;
                     if (st.Art != artVersion) LoadArt(st.Art);
                     Render();
                 }
@@ -426,7 +630,6 @@ namespace CapsulaDock
                 }
                 catch (OperationCanceledException) when (cts.IsCancellationRequested && !closing)
                 {
-                    // reconectou com outros dados (novo pareamento): recomeça na hora
                     version = -1;
                 }
                 catch (Exception)
@@ -437,9 +640,9 @@ namespace CapsulaDock
                     state = null;
                     title.Text = "Sem conexão com o celular";
                     subtitle.Text = "Confira o Wi-Fi e a Cápsula. Tentando de novo…";
-                    // o endereço do celular pode ter mudado: procura de novo pelo nome
                     if (fails % 3 == 0)
                     {
+                        // o endereço do celular pode ter mudado: procura de novo pelo nome
                         var phones = await Link.Discover(1500);
                         var p = phones.FirstOrDefault(x => x.Name == cfg.Device) ?? (phones.Count == 1 ? phones[0] : null);
                         if (p != null && p.Host != cfg.Host)
@@ -461,6 +664,8 @@ namespace CapsulaDock
             {
                 art.Background = Faint;
                 art.Child = artGlyph;
+                albumTint = null;
+                ApplyAlbumColor();
                 return;
             }
             var bytes = await Link.Art(cfg);
@@ -478,8 +683,52 @@ namespace CapsulaDock
                 img.Freeze();
                 art.Background = new ImageBrush(img) { Stretch = Stretch.UniformToFill };
                 art.Child = null;
+                albumTint = MainColor(img);
+                ApplyAlbumColor();
             }
             catch { }
+        }
+
+        /// <summary>Cor marcante da capa: média das cores, com mais peso para as vivas.</summary>
+        static Color? MainColor(BitmapSource img)
+        {
+            try
+            {
+                var small = new TransformedBitmap(img, new ScaleTransform(16.0 / img.PixelWidth, 16.0 / img.PixelHeight));
+                var conv = new FormatConvertedBitmap(small, PixelFormats.Bgra32, null, 0);
+                int w = conv.PixelWidth, h = conv.PixelHeight;
+                var px = new byte[w * h * 4];
+                conv.CopyPixels(px, w * 4, 0);
+                double r = 0, g = 0, b = 0, total = 0;
+                for (int i = 0; i < px.Length; i += 4)
+                {
+                    double bb = px[i], gg = px[i + 1], rr = px[i + 2];
+                    var max = Math.Max(rr, Math.Max(gg, bb));
+                    var min = Math.Min(rr, Math.Min(gg, bb));
+                    var sat = max <= 0 ? 0 : (max - min) / max;
+                    var weight = 0.15 + sat * sat * (max / 255.0);
+                    r += rr * weight; g += gg * weight; b += bb * weight; total += weight;
+                }
+                if (total <= 0) return null;
+                return Color.FromRgb((byte)(r / total), (byte)(g / total), (byte)(b / total));
+            }
+            catch { return null; }
+        }
+
+        /// <summary>Fundo escuro levemente tingido com a cor da capa, numa transição suave.</summary>
+        void ApplyAlbumColor()
+        {
+            var target = BaseColor;
+            if (cfg.AlbumColor && albumTint.HasValue)
+            {
+                var c = albumTint.Value;
+                const double k = 0.38;
+                target = Color.FromArgb(0xF2,
+                    (byte)(BaseColor.R + (c.R - BaseColor.R) * k),
+                    (byte)(BaseColor.G + (c.G - BaseColor.G) * k),
+                    (byte)(BaseColor.B + (c.B - BaseColor.B) * k));
+            }
+            cardBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(target, TimeSpan.FromMilliseconds(700)));
         }
 
         void Render()
@@ -497,12 +746,17 @@ namespace CapsulaDock
                 subtitle.Text = string.Join(" · ", new[] { st.Artist, st.App }.Where(x => !string.IsNullOrEmpty(x)));
             }
             playGlyph.Text = st.Playing ? GPause : GPlay;
-            if (tray != null)
+            var t = st.Has ? st.Title + " — " + st.Artist : "Capsula Dock";
+            if (tray != null) tray.Text = t.Length > 63 ? t.Substring(0, 63) : t;
+            // aviso do Windows quando a música troca
+            if (st.Has && !string.IsNullOrEmpty(st.Title))
             {
-                var t = st.Has ? st.Title + " — " + st.Artist : "Capsula Dock";
-                tray.Text = t.Length > 63 ? t.Substring(0, 63) : t;
+                if (cfg.Notify && lastTitle != null && lastTitle != st.Title)
+                    tray?.ShowBalloonTip(3000, st.Title, string.IsNullOrEmpty(st.Artist) ? st.App : st.Artist, System.Windows.Forms.ToolTipIcon.None);
+                lastTitle = st.Title;
             }
             RenderProgress();
+            RenderVolume();
         }
 
         void RenderProgress()
@@ -511,6 +765,16 @@ namespace CapsulaDock
             var w = progress.ActualWidth;
             if (st == null || !st.Has || st.Dur <= 0 || w <= 0) { progressFill.Width = 0; return; }
             progressFill.Width = Math.Max(0, Math.Min(w, w * st.PosNow / (double)st.Dur));
+        }
+
+        void RenderVolume()
+        {
+            var st = state;
+            var w = volumeBar.ActualWidth;
+            var v = volumeLocal >= 0 ? volumeLocal : st?.Vol ?? -1;
+            if (st == null || v < 0 || w <= 0) { volumeFill.Width = 0; return; }
+            volumeFill.Width = Math.Max(0, Math.Min(w, w * v / (double)st.VolMax));
+            volGlyph.Text = v == 0 ? GMute : GVolume;
         }
     }
 }

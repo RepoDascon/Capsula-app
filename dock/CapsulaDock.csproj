@@ -14,7 +14,8 @@
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Product>Capsula Dock</Product>
     <Company>Capsula</Company>
-    <Version>1.0.0</Version>
+    <!-- suba este número quando o dock mudar: o dock instalado avisa que há atualização -->
+    <Version>1.1.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
