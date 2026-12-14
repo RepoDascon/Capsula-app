@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -21,7 +22,8 @@ namespace CapsulaDock
     {
         // ícones da fonte Segoe MDL2 Assets (vem no Windows 10 e 11)
         const string GPrev = "", GNext = "", GPlay = "", GPause = "", GMusic = "",
-            GClose = "", GVolume = "", GMute = "";
+            GClose = "", GVolume = "", GMute = "", GMore = "\uE712",
+            GLight = "\uE82F", GShot = "\uE722", GLock = "\uE72E", GScreen = "\uE7F4", GBright = "\uE706";
         static readonly FontFamily Icons = new FontFamily("Segoe MDL2 Assets");
         static readonly FontFamily Ui = new FontFamily("Segoe UI Variable Text, Segoe UI");
         static readonly Brush White = Brushes.White;
@@ -44,6 +46,13 @@ namespace CapsulaDock
         // pareamento
         readonly TextBlock pairStatus;
         readonly TextBox hostBox, codeBox;
+        // controles do painel da Cápsula
+        readonly StackPanel panel, noiseRow;
+        readonly Border tileTorch, tileShot, tileLock, tileMirror;
+        readonly Border[] noiseSegs = new Border[3];
+        readonly Grid brightRow, torchRow;
+        readonly SliderBar brightBar, torchBar;
+        MirrorWindow mirrorWin;
         // menu
         MenuItem updateItem, anchorMenu;
 
@@ -113,6 +122,12 @@ namespace CapsulaDock
             play.Margin = new Thickness(6, 0, 6, 0);
             controls.Children.Add(play);
             controls.Children.Add(IconButton(GNext, 34, false, () => Cmd("next")));
+            controls.Children.Add(IconButton(GMore, 28, false, () =>
+            {
+                cfg.ShowControls = !cfg.ShowControls;
+                cfg.Save();
+                ApplyCompact();
+            }));
             Grid.SetColumn(controls, 2);
             player.Children.Add(controls);
 
@@ -163,6 +178,58 @@ namespace CapsulaDock
             Grid.SetRow(volumeRow, 2);
             Grid.SetColumnSpan(volumeRow, 3);
             player.Children.Add(volumeRow);
+
+            // painel de controles (os mesmos da Cápsula aberta)
+            player.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            panel = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var tiles = new UniformGrid { Rows = 1 };
+            tileTorch = Tile(GLight, "Lanterna", () => Cmd("torch"));
+            tileShot = Tile(GShot, "Captura", () => Cmd("shot"));
+            tileLock = Tile(GLock, "Bloquear", () => Cmd("lock"));
+            tileMirror = Tile(GScreen, "Ver tela", OpenMirror);
+            tiles.Children.Add(tileTorch);
+            tiles.Children.Add(tileShot);
+            tiles.Children.Add(tileLock);
+            tiles.Children.Add(tileMirror);
+            panel.Children.Add(tiles);
+            // lanterna (intensidade)
+            torchBar = new SliderBar(Faint, White) { Changed = (f, fin) => { if (state != null) Cmd("torchLevel", (long)Math.Max(1, Math.Round(f * state.TorchMax))); } };
+            torchRow = SliderRow(GLight, torchBar);
+            panel.Children.Add(torchRow);
+            // brilho
+            brightBar = new SliderBar(Faint, White) { Changed = (f, fin) => Cmd("bright", (long)Math.Max(1, Math.Round(f * 255))) };
+            brightRow = SliderRow(GBright, brightBar);
+            panel.Children.Add(brightRow);
+            // modo de ruído dos Galaxy Buds
+            noiseRow = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            var seg = new Border { CornerRadius = new CornerRadius(16), Background = Faint, Padding = new Thickness(3) };
+            var segGrid = new UniformGrid { Rows = 1 };
+            var modes = new[] { 0, 2, 1 }; // desligado, ambiente, cancelar
+            var names = new[] { "Desligado", "Ambiente", "Cancelar ruído" };
+            for (int i = 0; i < 3; i++)
+            {
+                var mode = modes[i];
+                var b = new Border
+                {
+                    CornerRadius = new CornerRadius(13), Padding = new Thickness(6, 5, 6, 5), Cursor = Cursors.Hand, Background = Brushes.Transparent,
+                    Child = new TextBlock { Text = names[i], Foreground = White, FontSize = 11.5, HorizontalAlignment = HorizontalAlignment.Center },
+                };
+                b.MouseLeftButtonDown += (s, e) => e.Handled = true;
+                b.MouseLeftButtonUp += (s, e) =>
+                {
+                    e.Handled = true;
+                    Cmd("noise", mode);
+                    if (state != null) { state.Noise = mode; Render(); }
+                };
+                noiseSegs[i] = b;
+                segGrid.Children.Add(b);
+            }
+            seg.Child = segGrid;
+            noiseRow.Children.Add(seg);
+            panel.Children.Add(noiseRow);
+            Grid.SetRow(panel, 3);
+            Grid.SetColumnSpan(panel, 3);
+            player.Children.Add(panel);
             root.Children.Add(player);
 
             // ---------- pareamento ----------
@@ -273,6 +340,54 @@ namespace CapsulaDock
             b.MouseLeftButtonDown += (s, e) => e.Handled = true; // não arrasta a janela
             b.MouseLeftButtonUp += (s, e) => { e.Handled = true; onClick(); };
             return b;
+        }
+
+        /// <summary>Botão quadrado do painel (ícone + nome); aceso = fundo branco.</summary>
+        static Border Tile(string glyph, string label, Action onClick)
+        {
+            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            sp.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 16, Foreground = White, HorizontalAlignment = HorizontalAlignment.Center });
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 10.5, Foreground = Soft, Margin = new Thickness(0, 3, 0, 0), HorizontalAlignment = HorizontalAlignment.Center });
+            var b = new Border
+            {
+                CornerRadius = new CornerRadius(12), Background = Faint, Padding = new Thickness(4, 8, 4, 7),
+                Margin = new Thickness(3, 0, 3, 0), Cursor = Cursors.Hand, Child = sp,
+            };
+            b.MouseEnter += (s, e) => b.Opacity = 0.85;
+            b.MouseLeave += (s, e) => b.Opacity = 1;
+            b.MouseLeftButtonDown += (s, e) => e.Handled = true;
+            b.MouseLeftButtonUp += (s, e) => { e.Handled = true; onClick(); };
+            return b;
+        }
+
+        static void SetTile(Border t, bool on)
+        {
+            t.Background = on ? White : Faint;
+            var sp = (StackPanel)t.Child;
+            ((TextBlock)sp.Children[0]).Foreground = on ? Brushes.Black : White;
+            ((TextBlock)sp.Children[1]).Foreground = on ? new SolidColorBrush(Color.FromArgb(0xB3, 0, 0, 0)) : Soft;
+        }
+
+        static Grid SliderRow(string glyph, SliderBar bar)
+        {
+            var g = new Grid { Margin = new Thickness(4, 8, 4, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.Children.Add(new TextBlock { Text = glyph, FontFamily = Icons, FontSize = 13, Foreground = Soft, VerticalAlignment = VerticalAlignment.Center, Width = 22 });
+            bar.Root.Margin = new Thickness(6, 0, 0, 0);
+            Grid.SetColumn(bar.Root, 1);
+            g.Children.Add(bar.Root);
+            return g;
+        }
+
+        void OpenMirror()
+        {
+            if (!cfg.Paired) return;
+            if (mirrorWin != null && mirrorWin.IsVisible) { mirrorWin.Activate(); return; }
+            mirrorWin = new MirrorWindow(cfg);
+            mirrorWin.Closed += (s, e) => { mirrorWin = null; RenderPanel(); };
+            mirrorWin.Show();
+            RenderPanel();
         }
 
         static Border TextButton(string text, bool primary, Action onClick)
@@ -439,6 +554,7 @@ namespace CapsulaDock
             info.Visibility = cfg.Compact ? Visibility.Collapsed : Visibility.Visible;
             progress.Visibility = cfg.Compact ? Visibility.Collapsed : Visibility.Visible;
             volumeRow.Visibility = cfg.ShowVolume && !cfg.Compact ? Visibility.Visible : Visibility.Collapsed;
+            panel.Visibility = cfg.ShowControls && !cfg.Compact ? Visibility.Visible : Visibility.Collapsed;
             art.Width = art.Height = cfg.Compact ? 42 : 56;
             art.Margin = new Thickness(0, 0, cfg.Compact ? 8 : 0, 0);
         }
@@ -757,6 +873,29 @@ namespace CapsulaDock
             }
             RenderProgress();
             RenderVolume();
+            RenderPanel();
+        }
+
+        void RenderPanel()
+        {
+            var st = state;
+            if (st == null) return;
+            SetTile(tileTorch, st.Torch);
+            tileShot.Visibility = st.CanShot ? Visibility.Visible : Visibility.Collapsed;
+            tileLock.Visibility = st.CanLock ? Visibility.Visible : Visibility.Collapsed;
+            SetTile(tileMirror, st.Mirror == 2 || (mirrorWin != null && mirrorWin.IsVisible));
+            torchRow.Visibility = st.Torch && st.TorchMax > 1 ? Visibility.Visible : Visibility.Collapsed;
+            torchBar.Set(st.TorchLevel / (double)st.TorchMax);
+            brightRow.Visibility = st.Bright >= 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (st.Bright >= 0) brightBar.Set(st.Bright / 255.0);
+            noiseRow.Visibility = st.Noise != -1 ? Visibility.Visible : Visibility.Collapsed;
+            var modes = new[] { 0, 2, 1 };
+            for (int i = 0; i < 3; i++)
+            {
+                var on = st.Noise == modes[i];
+                noiseSegs[i].Background = on ? White : Brushes.Transparent;
+                ((TextBlock)noiseSegs[i].Child).Foreground = on ? Brushes.Black : White;
+            }
         }
 
         void RenderProgress()

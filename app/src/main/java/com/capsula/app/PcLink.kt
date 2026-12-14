@@ -37,7 +37,8 @@ import kotlin.concurrent.thread
  * - HTTP simples na porta [PORT], sempre com ?k=<código de pareamento>:
  *   /state?v=N  estado atual (espera até 20 s por uma mudança se N já é a versão atual)
  *   /art        capa em JPEG
- *   /cmd?c=toggle|next|prev|seek|vol|mute|volup|voldown[&ms= ou &v=]
+ *   /cmd?c=toggle|next|prev|seek|vol|mute|volup|voldown|torch|torchLevel|noise|bright|lock|shot|mirror|mirrorStop[&ms= ou &v=]
+ *   /frame?f=N  próximo quadro da tela espelhada (JPEG; cabeçalho X-Frame)
  * Nada sai da rede local; sem o código certo, nada é respondido.
  */
 object PcLink {
@@ -77,8 +78,16 @@ object PcLink {
         app = ctx.applicationContext
         if ((pool as java.util.concurrent.ThreadPoolExecutor).isShutdown) pool = Executors.newFixedThreadPool(6)
         // acompanha a música
-        scope.launch {
-            MediaHub.info.collectLatest { m -> publish(m) }
+        scope.launch { MediaHub.info.collectLatest { publish(it) } }
+        // controles do painel (lanterna, fones) também atualizam o PC
+        scope.launch { Torch.on.collect { republishSoon() } }
+        scope.launch { Torch.level.collect { republishSoon() } }
+        scope.launch { BudsBattery.levels.collect { republishSoon() } }
+        try {
+            ctx.contentResolver.registerContentObserver(
+                android.provider.Settings.System.getUriFor(android.provider.Settings.System.SCREEN_BRIGHTNESS), false, brightObserver,
+            )
+        } catch (_: Exception) {
         }
         // volume mudou (botões, outro app): avisa o PC
         try {
@@ -98,6 +107,8 @@ object PcLink {
         running = false
         scope.coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
         try { app?.unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
+        try { app?.contentResolver?.unregisterContentObserver(brightObserver) } catch (_: Exception) {}
+        app?.let { Mirror.stop(it) }
         try { server?.close() } catch (_: Exception) {}
         try { udp?.close() } catch (_: Exception) {}
         server = null
@@ -126,6 +137,20 @@ object PcLink {
         }
     }
     private val republish = Runnable { publish(MediaHub.info.value) }
+
+    /** Algo fora daqui mudou (espelhamento ligou/desligou): manda o estado de novo. */
+    fun changed() {
+        if (running) handler.post { republishSoon() }
+    }
+
+    private fun republishSoon() {
+        handler.removeCallbacks(republish)
+        handler.postDelayed(republish, 150)
+    }
+
+    private val brightObserver = object : android.database.ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) = republishSoon()
+    }
 
     private fun publish(m: MediaInfo?) {
         val ctx = app
@@ -165,6 +190,22 @@ object PcLink {
         } catch (_: Exception) {
         }
         o.put("device", Build.MODEL)
+        // controles do painel da Cápsula
+        o.put("torch", Torch.on.value)
+        o.put("torchLevel", Torch.level.value)
+        o.put("torchMax", Torch.maxLevel.value)
+        val budsAddr = BudsBattery.currentAddress()
+        o.put("noise", budsAddr?.let { BudsBattery.levels.value[it]?.noise } ?: if (BudsBattery.budsConnected()) -2 else -1)
+        o.put("bright", try {
+            if (ctx != null && android.provider.Settings.System.canWrite(ctx))
+                android.provider.Settings.System.getInt(ctx.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128)
+            else -1
+        } catch (_: Exception) {
+            -1
+        })
+        o.put("canShot", CapsuleService.instance != null)
+        o.put("canLock", ctx != null && ScreenLock.available(ctx))
+        o.put("mirror", if (Mirror.running) 2 else if (Mirror.pending) 1 else 0)
         synchronized(lock) {
             o.put("art", if (artJpeg != null) artVersion else 0)
             version++
@@ -273,6 +314,12 @@ object PcLink {
                         if (jpg == null) respond(out, 404, "text/plain", ByteArray(0))
                         else respond(out, 200, "image/jpeg", jpg)
                     }
+                    "/frame" -> {
+                        val after = query["f"]?.toLongOrNull() ?: 0
+                        val f = Mirror.next(after)
+                        if (f == null) respond(out, 204, "text/plain", ByteArray(0), "X-Mirror: ${if (Mirror.pending) "pending" else if (Mirror.running) "on" else "off"}")
+                        else respond(out, 200, "image/jpeg", f.second, "X-Frame: ${f.first}")
+                    }
                     "/cmd" -> {
                         val c = query["c"].orEmpty()
                         val ms = query["ms"]?.toLongOrNull() ?: query["v"]?.toLongOrNull()
@@ -299,6 +346,19 @@ object PcLink {
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, (ms ?: 0).toInt().coerceIn(0, max), 0)
             } catch (_: Exception) {
             }
+            "torch" -> CapsuleHost.instance?.run(Action.FLASHLIGHT, "")
+            "torchLevel" -> if (ms != null) Torch.setLevel(ctx, ms.toInt())
+            "noise" -> if (ms != null) BudsBattery.setNoise(ctx, ms.toInt())
+            "bright" -> try {
+                val cr = ctx.contentResolver
+                android.provider.Settings.System.putInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE, android.provider.Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+                android.provider.Settings.System.putInt(cr, android.provider.Settings.System.SCREEN_BRIGHTNESS, (ms ?: 128).toInt().coerceIn(1, 255))
+            } catch (_: Exception) {
+            }
+            "lock" -> ScreenLock.lock(ctx)
+            "shot" -> CapsuleHost.instance?.run(Action.SCREENSHOT, "")
+            "mirror" -> Mirror.start(ctx)
+            "mirrorStop" -> Mirror.stop(ctx)
             "mute" -> try {
                 ctx.getSystemService(AudioManager::class.java)
                     .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
@@ -318,10 +378,11 @@ object PcLink {
         handler.postDelayed(republish, if (c.startsWith("vol") || c == "mute") 150 else 700)
     }
 
-    private fun respond(out: OutputStream, code: Int, type: String, body: ByteArray) {
-        val status = when (code) { 200 -> "OK"; 403 -> "Forbidden"; else -> "Not Found" }
+    private fun respond(out: OutputStream, code: Int, type: String, body: ByteArray, extra: String? = null) {
+        val status = when (code) { 200 -> "OK"; 204 -> "No Content"; 403 -> "Forbidden"; else -> "Not Found" }
         val head = "HTTP/1.1 $code $status\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\n" +
-            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+            (if (extra != null) "$extra\r\n" else "") +
+            "Access-Control-Expose-Headers: X-Frame, X-Mirror\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         out.write(head.toByteArray())
         out.write(body)
         out.flush()

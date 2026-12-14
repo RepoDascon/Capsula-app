@@ -33,6 +33,16 @@ namespace CapsulaDock
         public string Device = "";
         public int Vol = -1;
         public int VolMax = 15;
+        // controles do painel da Cápsula
+        public bool Torch;
+        public int TorchLevel = 1, TorchMax = 1;
+        /// <summary>-1 sem Galaxy Buds; -2 conectados sem modo conhecido; 0 desligado, 1 cancelar, 2 ambiente.</summary>
+        public int Noise = -1;
+        /// <summary>Brilho 1..255, ou -1 se a Cápsula não tem permissão de mudar.</summary>
+        public int Bright = -1;
+        public bool CanShot, CanLock;
+        /// <summary>0 parado, 1 esperando confirmação no celular, 2 espelhando.</summary>
+        public int Mirror;
         public DateTime ReceivedAt;
 
         /// <summary>Posição estimada agora (o celular só manda quando algo muda).</summary>
@@ -163,8 +173,40 @@ namespace CapsulaDock
                 Device = Convert.ToString(g("device") ?? ""),
                 Vol = Convert.ToInt32(g("vol") ?? -1),
                 VolMax = Math.Max(1, Convert.ToInt32(g("volMax") ?? 15)),
+                Torch = Convert.ToBoolean(g("torch") ?? false),
+                TorchLevel = Convert.ToInt32(g("torchLevel") ?? 1),
+                TorchMax = Math.Max(1, Convert.ToInt32(g("torchMax") ?? 1)),
+                Noise = Convert.ToInt32(g("noise") ?? -1),
+                Bright = Convert.ToInt32(g("bright") ?? -1),
+                CanShot = Convert.ToBoolean(g("canShot") ?? false),
+                CanLock = Convert.ToBoolean(g("canLock") ?? false),
+                Mirror = Convert.ToInt32(g("mirror") ?? 0),
                 ReceivedAt = DateTime.UtcNow,
             };
+        }
+
+        public class Frame
+        {
+            public byte[] Bytes;
+            public long No;
+            /// <summary>Sem quadro: "pending" (esperando confirmar no celular), "on" ou "off".</summary>
+            public string Status;
+        }
+
+        /// <summary>Próximo quadro da tela espelhada (espera até ~3 s).</summary>
+        public static async Task<Frame> NextFrame(Config c, long after, CancellationToken ct)
+        {
+            var resp = await Http.GetAsync(Url(c, "/frame", "&f=" + after), ct);
+            if (resp.StatusCode == HttpStatusCode.Forbidden) throw new UnauthorizedAccessException();
+            IEnumerable<string> v;
+            if (resp.StatusCode == HttpStatusCode.OK)
+            {
+                long no = after + 1;
+                if (resp.Headers.TryGetValues("X-Frame", out v)) long.TryParse(v.FirstOrDefault(), out no);
+                return new Frame { Bytes = await resp.Content.ReadAsByteArrayAsync(), No = no, Status = "on" };
+            }
+            var status = resp.Headers.TryGetValues("X-Mirror", out v) ? v.FirstOrDefault() : "off";
+            return new Frame { Status = status ?? "off" };
         }
 
         public static async Task<byte[]> Art(Config c)

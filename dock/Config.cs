@@ -22,6 +22,7 @@ namespace CapsulaDock
         public bool AlbumColor = true;
         public bool Notify = false;
         public bool Hotkeys = true;
+        public bool ShowControls = false;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CapsulaDock");
         static string FilePath => Path.Combine(Dir, "config.ini");
@@ -54,6 +55,7 @@ namespace CapsulaDock
                 if (d.TryGetValue("album", out v)) c.AlbumColor = v == "1";
                 if (d.TryGetValue("notify", out v)) c.Notify = v == "1";
                 if (d.TryGetValue("hotkeys", out v)) c.Hotkeys = v == "1";
+                if (d.TryGetValue("controls", out v)) c.ShowControls = v == "1";
                 if (c.Port <= 0) c.Port = 47810;
             }
             catch { }
@@ -80,6 +82,7 @@ namespace CapsulaDock
                     "album=" + (AlbumColor ? "1" : "0"),
                     "notify=" + (Notify ? "1" : "0"),
                     "hotkeys=" + (Hotkeys ? "1" : "0"),
+                    "controls=" + (ShowControls ? "1" : "0"),
                 });
             }
             catch { }
