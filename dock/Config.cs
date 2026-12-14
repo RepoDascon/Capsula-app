@@ -27,6 +27,10 @@ namespace CapsulaDock
         public bool ShowTab = true;
         public bool MediaKeys = false;
         public bool ShowNav = true;
+        /// <summary>Layout do dock: A barra, B ilha, C widget, D gaveta, E lateral.</summary>
+        public string Layout = "A";
+        public double Scale = 1.0;
+        public double Opacity = 1.0;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CapsulaDock");
         static string FilePath => Path.Combine(Dir, "config.ini");
@@ -64,6 +68,11 @@ namespace CapsulaDock
                 if (d.TryGetValue("tab", out v)) c.ShowTab = v == "1";
                 if (d.TryGetValue("mediakeys", out v)) c.MediaKeys = v == "1";
                 if (d.TryGetValue("nav", out v)) c.ShowNav = v == "1";
+                if (d.TryGetValue("layout", out v) && v.Length == 1) c.Layout = v;
+                if (d.TryGetValue("scale", out v)) double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out c.Scale);
+                if (d.TryGetValue("opacity", out v)) double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out c.Opacity);
+                if (c.Scale < 0.7 || c.Scale > 1.5) c.Scale = 1.0;
+                if (c.Opacity < 0.5 || c.Opacity > 1) c.Opacity = 1.0;
                 if (c.Port <= 0) c.Port = 47810;
             }
             catch { }
@@ -95,6 +104,9 @@ namespace CapsulaDock
                     "tab=" + (ShowTab ? "1" : "0"),
                     "mediakeys=" + (MediaKeys ? "1" : "0"),
                     "nav=" + (ShowNav ? "1" : "0"),
+                    "layout=" + Layout,
+                    "scale=" + Scale.ToString(CultureInfo.InvariantCulture),
+                    "opacity=" + Opacity.ToString(CultureInfo.InvariantCulture),
                 });
             }
             catch { }
