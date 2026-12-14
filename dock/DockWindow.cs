@@ -23,7 +23,8 @@ namespace CapsulaDock
         // ícones da fonte Segoe MDL2 Assets (vem no Windows 10 e 11)
         const string GPrev = "", GNext = "", GPlay = "", GPause = "", GMusic = "",
             GClose = "", GVolume = "", GMute = "", GMore = "\uE712",
-            GLight = "\uE82F", GShot = "\uE722", GLock = "\uE72E", GScreen = "\uE7F4", GBright = "\uE706";
+            GLight = "\uE82F", GShot = "\uE722", GLock = "\uE72E", GBright = "\uE706",
+            GUp = "\uE70E", GDown = "\uE70D";
         static readonly FontFamily Icons = new FontFamily("Segoe MDL2 Assets");
         static readonly FontFamily Ui = new FontFamily("Segoe UI Variable Text, Segoe UI");
         static readonly Brush White = Brushes.White;
@@ -48,11 +49,11 @@ namespace CapsulaDock
         readonly TextBox hostBox, codeBox;
         // controles do painel da Cápsula
         readonly StackPanel panel, noiseRow;
-        readonly Border tileTorch, tileShot, tileLock, tileMirror;
+        readonly UniformGrid videoRow;
+        readonly Border tileTorch, tileShot, tileLock;
         readonly Border[] noiseSegs = new Border[3];
         readonly Grid brightRow, torchRow;
         readonly SliderBar brightBar, torchBar;
-        MirrorWindow mirrorWin;
         // menu
         MenuItem updateItem, anchorMenu;
 
@@ -186,12 +187,16 @@ namespace CapsulaDock
             tileTorch = Tile(GLight, "Lanterna", () => Cmd("torch"));
             tileShot = Tile(GShot, "Captura", () => Cmd("shot"));
             tileLock = Tile(GLock, "Bloquear", () => Cmd("lock"));
-            tileMirror = Tile(GScreen, "Ver tela", OpenMirror);
             tiles.Children.Add(tileTorch);
             tiles.Children.Add(tileShot);
             tiles.Children.Add(tileLock);
-            tiles.Children.Add(tileMirror);
             panel.Children.Add(tiles);
+            // rolar vídeos (Reels, TikTok, Shorts…) no app aberto no celular
+            videoRow = new UniformGrid { Rows = 1, Margin = new Thickness(0, 8, 0, 0) };
+            videoRow.Children.Add(Tile(GUp, "Vídeo anterior", () => Cmd("scrollPrev")));
+            videoRow.Children.Add(Tile(GPause, "Pausar vídeo", () => Cmd("scrollTap")));
+            videoRow.Children.Add(Tile(GDown, "Próximo vídeo", () => Cmd("scrollNext")));
+            panel.Children.Add(videoRow);
             // lanterna (intensidade)
             torchBar = new SliderBar(Faint, White) { Changed = (f, fin) => { if (state != null) Cmd("torchLevel", (long)Math.Max(1, Math.Round(f * state.TorchMax))); } };
             torchRow = SliderRow(GLight, torchBar);
@@ -380,16 +385,6 @@ namespace CapsulaDock
             return g;
         }
 
-        void OpenMirror()
-        {
-            if (!cfg.Paired) return;
-            if (mirrorWin != null && mirrorWin.IsVisible) { mirrorWin.Activate(); return; }
-            mirrorWin = new MirrorWindow(cfg);
-            mirrorWin.Closed += (s, e) => { mirrorWin = null; RenderPanel(); };
-            mirrorWin.Show();
-            RenderPanel();
-        }
-
         static Border TextButton(string text, bool primary, Action onClick)
         {
             var normal = primary ? (Brush)White : Faint;
@@ -449,7 +444,7 @@ namespace CapsulaDock
             m.Items.Add(Check("Fundo com a cor do álbum", cfg.AlbumColor, v => { cfg.AlbumColor = v; ApplyAlbumColor(); }));
             m.Items.Add(new Separator());
             m.Items.Add(Check("Avisar ao trocar de música", cfg.Notify, v => cfg.Notify = v));
-            m.Items.Add(Check("Atalhos: Ctrl+Alt+Espaço / ← → / ↑ ↓", cfg.Hotkeys, v => { cfg.Hotkeys = v; SetHotkeys(v); }));
+            m.Items.Add(Check("Atalhos: Ctrl+Alt + Espaço, ← →, ↑ ↓, PgUp/PgDn", cfg.Hotkeys, v => { cfg.Hotkeys = v; SetHotkeys(v); }));
             var auto = new MenuItem { Header = "Iniciar com o Windows", IsCheckable = true, IsChecked = Config.AutoStart };
             auto.Click += (s, e) => Config.AutoStart = auto.IsChecked;
             m.Items.Add(auto);
@@ -583,9 +578,10 @@ namespace CapsulaDock
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
         const uint ModAlt = 0x1, ModCtrl = 0x2, ModNoRepeat = 0x4000;
         // id, tecla virtual, comando
-        static readonly int[] HotIds = { 1, 2, 3, 4, 5 };
-        static readonly uint[] HotVks = { 0x20, 0x27, 0x25, 0x26, 0x28 }; // espaço, →, ←, ↑, ↓
-        static readonly string[] HotCmds = { "toggle", "next", "prev", "volup", "voldown" };
+        static readonly int[] HotIds = { 1, 2, 3, 4, 5, 6, 7 };
+        // espaço, →, ←, ↑, ↓, Page Down, Page Up
+        static readonly uint[] HotVks = { 0x20, 0x27, 0x25, 0x26, 0x28, 0x22, 0x21 };
+        static readonly string[] HotCmds = { "toggle", "next", "prev", "volup", "voldown", "scrollNext", "scrollPrev" };
 
         void SetHotkeys(bool on)
         {
@@ -594,7 +590,7 @@ namespace CapsulaDock
             for (int i = 0; i < HotIds.Length; i++)
             {
                 UnregisterHotKey(h, HotIds[i]);
-                if (on) RegisterHotKey(h, HotIds[i], ModCtrl | ModAlt | (HotCmds[i].StartsWith("vol") ? 0u : ModNoRepeat), HotVks[i]);
+                if (on) RegisterHotKey(h, HotIds[i], ModCtrl | ModAlt | (HotCmds[i].StartsWith("vol") || HotCmds[i].StartsWith("scroll") ? 0u : ModNoRepeat), HotVks[i]);
             }
         }
 
@@ -883,7 +879,7 @@ namespace CapsulaDock
             SetTile(tileTorch, st.Torch);
             tileShot.Visibility = st.CanShot ? Visibility.Visible : Visibility.Collapsed;
             tileLock.Visibility = st.CanLock ? Visibility.Visible : Visibility.Collapsed;
-            SetTile(tileMirror, st.Mirror == 2 || (mirrorWin != null && mirrorWin.IsVisible));
+            videoRow.Visibility = st.CanScroll ? Visibility.Visible : Visibility.Collapsed;
             torchRow.Visibility = st.Torch && st.TorchMax > 1 ? Visibility.Visible : Visibility.Collapsed;
             torchBar.Set(st.TorchLevel / (double)st.TorchMax);
             brightRow.Visibility = st.Bright >= 0 ? Visibility.Visible : Visibility.Collapsed;

@@ -37,8 +37,7 @@ import kotlin.concurrent.thread
  * - HTTP simples na porta [PORT], sempre com ?k=<código de pareamento>:
  *   /state?v=N  estado atual (espera até 20 s por uma mudança se N já é a versão atual)
  *   /art        capa em JPEG
- *   /cmd?c=toggle|next|prev|seek|vol|mute|volup|voldown|torch|torchLevel|noise|bright|lock|shot|mirror|mirrorStop[&ms= ou &v=]
- *   /frame?f=N  próximo quadro da tela espelhada (JPEG; cabeçalho X-Frame)
+ *   /cmd?c=toggle|next|prev|seek|vol|mute|volup|voldown|torch|torchLevel|noise|bright|lock|shot|scrollNext|scrollPrev|scrollTap[&ms= ou &v=]
  * Nada sai da rede local; sem o código certo, nada é respondido.
  */
 object PcLink {
@@ -108,7 +107,6 @@ object PcLink {
         scope.coroutineContext[kotlinx.coroutines.Job]?.children?.forEach { it.cancel() }
         try { app?.unregisterReceiver(volumeReceiver) } catch (_: Exception) {}
         try { app?.contentResolver?.unregisterContentObserver(brightObserver) } catch (_: Exception) {}
-        app?.let { Mirror.stop(it) }
         try { server?.close() } catch (_: Exception) {}
         try { udp?.close() } catch (_: Exception) {}
         server = null
@@ -138,7 +136,7 @@ object PcLink {
     }
     private val republish = Runnable { publish(MediaHub.info.value) }
 
-    /** Algo fora daqui mudou (espelhamento ligou/desligou): manda o estado de novo. */
+    /** Algo fora daqui mudou: manda o estado de novo. */
     fun changed() {
         if (running) handler.post { republishSoon() }
     }
@@ -205,7 +203,8 @@ object PcLink {
         })
         o.put("canShot", CapsuleService.instance != null)
         o.put("canLock", ctx != null && ScreenLock.available(ctx))
-        o.put("mirror", if (Mirror.running) 2 else if (Mirror.pending) 1 else 0)
+        // rolar vídeos precisa da Acessibilidade (para deslizar a tela)
+        o.put("canScroll", CapsuleService.instance != null)
         synchronized(lock) {
             o.put("art", if (artJpeg != null) artVersion else 0)
             version++
@@ -314,12 +313,6 @@ object PcLink {
                         if (jpg == null) respond(out, 404, "text/plain", ByteArray(0))
                         else respond(out, 200, "image/jpeg", jpg)
                     }
-                    "/frame" -> {
-                        val after = query["f"]?.toLongOrNull() ?: 0
-                        val f = Mirror.next(after)
-                        if (f == null) respond(out, 204, "text/plain", ByteArray(0), "X-Mirror: ${if (Mirror.pending) "pending" else if (Mirror.running) "on" else "off"}")
-                        else respond(out, 200, "image/jpeg", f.second, "X-Frame: ${f.first}")
-                    }
                     "/cmd" -> {
                         val c = query["c"].orEmpty()
                         val ms = query["ms"]?.toLongOrNull() ?: query["v"]?.toLongOrNull()
@@ -357,8 +350,9 @@ object PcLink {
             }
             "lock" -> ScreenLock.lock(ctx)
             "shot" -> CapsuleHost.instance?.run(Action.SCREENSHOT, "")
-            "mirror" -> Mirror.start(ctx)
-            "mirrorStop" -> Mirror.stop(ctx)
+            "scrollNext" -> ScrollControl.gesture(CapsuleService.instance, up = true)
+            "scrollPrev" -> ScrollControl.gesture(CapsuleService.instance, up = false)
+            "scrollTap" -> ScrollControl.gesture(CapsuleService.instance, up = null)
             "mute" -> try {
                 ctx.getSystemService(AudioManager::class.java)
                     .adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0)
@@ -382,7 +376,7 @@ object PcLink {
         val status = when (code) { 200 -> "OK"; 204 -> "No Content"; 403 -> "Forbidden"; else -> "Not Found" }
         val head = "HTTP/1.1 $code $status\r\nContent-Type: $type\r\nContent-Length: ${body.size}\r\n" +
             (if (extra != null) "$extra\r\n" else "") +
-            "Access-Control-Expose-Headers: X-Frame, X-Mirror\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
         out.write(head.toByteArray())
         out.write(body)
         out.flush()

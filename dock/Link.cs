@@ -41,8 +41,8 @@ namespace CapsulaDock
         /// <summary>Brilho 1..255, ou -1 se a Cápsula não tem permissão de mudar.</summary>
         public int Bright = -1;
         public bool CanShot, CanLock;
-        /// <summary>0 parado, 1 esperando confirmação no celular, 2 espelhando.</summary>
-        public int Mirror;
+        /// <summary>A Cápsula pode deslizar a tela (modo Acessibilidade).</summary>
+        public bool CanScroll;
         public DateTime ReceivedAt;
 
         /// <summary>Posição estimada agora (o celular só manda quando algo muda).</summary>
@@ -180,33 +180,9 @@ namespace CapsulaDock
                 Bright = Convert.ToInt32(g("bright") ?? -1),
                 CanShot = Convert.ToBoolean(g("canShot") ?? false),
                 CanLock = Convert.ToBoolean(g("canLock") ?? false),
-                Mirror = Convert.ToInt32(g("mirror") ?? 0),
+                CanScroll = Convert.ToBoolean(g("canScroll") ?? false),
                 ReceivedAt = DateTime.UtcNow,
             };
-        }
-
-        public class Frame
-        {
-            public byte[] Bytes;
-            public long No;
-            /// <summary>Sem quadro: "pending" (esperando confirmar no celular), "on" ou "off".</summary>
-            public string Status;
-        }
-
-        /// <summary>Próximo quadro da tela espelhada (espera até ~3 s).</summary>
-        public static async Task<Frame> NextFrame(Config c, long after, CancellationToken ct)
-        {
-            var resp = await Http.GetAsync(Url(c, "/frame", "&f=" + after), ct);
-            if (resp.StatusCode == HttpStatusCode.Forbidden) throw new UnauthorizedAccessException();
-            IEnumerable<string> v;
-            if (resp.StatusCode == HttpStatusCode.OK)
-            {
-                long no = after + 1;
-                if (resp.Headers.TryGetValues("X-Frame", out v)) long.TryParse(v.FirstOrDefault(), out no);
-                return new Frame { Bytes = await resp.Content.ReadAsByteArrayAsync(), No = no, Status = "on" };
-            }
-            var status = resp.Headers.TryGetValues("X-Mirror", out v) ? v.FirstOrDefault() : "off";
-            return new Frame { Status = status ?? "off" };
         }
 
         public static async Task<byte[]> Art(Config c)

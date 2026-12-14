@@ -123,9 +123,18 @@ object ScrollControl {
         override fun onPause() = tapCenter()
     }
 
+    /**
+     * Gesto pedido pelo PC (dock): true = próximo vídeo, false = anterior, null = tocar no meio.
+     * Funciona em qualquer app aberto, desde que a Cápsula esteja no modo Acessibilidade.
+     */
+    fun gesture(service: AccessibilityService?, up: Boolean?) {
+        val s = service ?: return
+        if (up == null) tapCenter(s) else swipe(up, s)
+    }
+
     /** Desliza no meio da tela: para cima = próximo vídeo. */
-    private fun swipe(up: Boolean) {
-        val s = svc ?: return
+    private fun swipe(up: Boolean, given: AccessibilityService? = null) {
+        val s = given ?: svc ?: return
         val m = s.resources.displayMetrics
         val x = m.widthPixels / 2f
         val a = m.heightPixels * 0.72f
@@ -137,8 +146,8 @@ object ScrollControl {
         dispatch(s, path, 220)
     }
 
-    private fun tapCenter() {
-        val s = svc ?: return
+    private fun tapCenter(given: AccessibilityService? = null) {
+        val s = given ?: svc ?: return
         val m = s.resources.displayMetrics
         val path = Path().apply { moveTo(m.widthPixels / 2f, m.heightPixels / 2f) }
         dispatch(s, path, 40)
