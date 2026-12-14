@@ -49,8 +49,9 @@ namespace CapsulaDock
         readonly TextBox hostBox, codeBox;
         // controles do painel da Cápsula
         readonly StackPanel panel, noiseRow;
-        readonly UniformGrid videoRow;
-        readonly Border tileTorch, tileShot, tileLock;
+        readonly Border tileTorch, tileShot;
+        readonly Border tab, tabLock, tabPrev, tabTap, tabNext, tabSep;
+        readonly StackPanel tabBox;
         readonly Border[] noiseSegs = new Border[3];
         readonly System.Collections.Generic.List<Border> panelTiles = new System.Collections.Generic.List<Border>();
         static readonly string[] NoiseLong = { "Desligado", "Ambiente", "Cancelar ruído" };
@@ -91,12 +92,46 @@ namespace CapsulaDock
                 Background = cardBrush,
                 BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
                 BorderThickness = new Thickness(1),
-                Margin = new Thickness(14),
-                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 3, Opacity = 0.45, Color = Colors.Black },
             };
             var root = new Grid();
             card.Child = root;
-            Content = card;
+
+            // aba presa no alto à direita do dock: bloquear a tela e rolar vídeos
+            tabBox = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 3, 4, 2) };
+            tabLock = IconButton(GLock, 30, false, () => Cmd("lock"));
+            tabLock.ToolTip = "Bloquear a tela do celular";
+            tabPrev = IconButton(GUp, 30, false, () => Cmd("scrollPrev"));
+            tabPrev.ToolTip = "Vídeo anterior (Ctrl+Alt+PgUp)";
+            tabTap = IconButton(GPause, 30, false, () => Cmd("scrollTap"));
+            tabTap.ToolTip = "Pausar/continuar o vídeo";
+            tabNext = IconButton(GDown, 30, false, () => Cmd("scrollNext"));
+            tabNext.ToolTip = "Próximo vídeo (Ctrl+Alt+PgDn)";
+            tabSep = new Border { Width = 1, Margin = new Thickness(4, 7, 4, 7), Background = Faint };
+            tabBox.Children.Add(tabLock);
+            tabBox.Children.Add(tabSep);
+            tabBox.Children.Add(tabPrev);
+            tabBox.Children.Add(tabTap);
+            tabBox.Children.Add(tabNext);
+            tab = new Border
+            {
+                Background = cardBrush,
+                BorderBrush = card.BorderBrush,
+                BorderThickness = new Thickness(1, 1, 1, 0),
+                CornerRadius = new CornerRadius(14, 14, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                // fica na parte reta do topo do card e encosta nele (sem fresta)
+                Margin = new Thickness(0, 0, 20, -1),
+                Child = tabBox,
+                Visibility = Visibility.Collapsed,
+            };
+            var stack = new StackPanel
+            {
+                Margin = new Thickness(14),
+                Effect = new DropShadowEffect { BlurRadius = 22, ShadowDepth = 3, Opacity = 0.45, Color = Colors.Black },
+            };
+            stack.Children.Add(tab);
+            stack.Children.Add(card);
+            Content = stack;
 
             // ---------- player ----------
             player = new Grid { Margin = new Thickness(10) };
@@ -190,25 +225,10 @@ namespace CapsulaDock
             var tiles = new UniformGrid { Rows = 1 };
             tileTorch = Tile(GLight, "Lanterna", () => Cmd("torch"));
             tileShot = Tile(GShot, "Captura", () => Cmd("shot"));
-            tileLock = Tile(GLock, "Bloquear", () => Cmd("lock"));
             tiles.Children.Add(tileTorch);
             tiles.Children.Add(tileShot);
-            tiles.Children.Add(tileLock);
-            panelTiles.AddRange(new[] { tileTorch, tileShot, tileLock });
+            panelTiles.AddRange(new[] { tileTorch, tileShot });
             panel.Children.Add(tiles);
-            // rolar vídeos (Reels, TikTok, Shorts…) no app aberto no celular
-            videoRow = new UniformGrid { Rows = 1, Margin = new Thickness(0, 8, 0, 0) };
-            foreach (var t in new[]
-            {
-                Tile(GUp, "Vídeo anterior", () => Cmd("scrollPrev")),
-                Tile(GPause, "Pausar vídeo", () => Cmd("scrollTap")),
-                Tile(GDown, "Próximo vídeo", () => Cmd("scrollNext")),
-            })
-            {
-                videoRow.Children.Add(t);
-                panelTiles.Add(t);
-            }
-            panel.Children.Add(videoRow);
             // lanterna (intensidade)
             torchBar = new SliderBar(Faint, White) { Changed = (f, fin) => { if (state != null) Cmd("torchLevel", (long)Math.Max(1, Math.Round(f * state.TorchMax))); } };
             torchRow = SliderRow(GLight, torchBar);
@@ -275,14 +295,17 @@ namespace CapsulaDock
             root.Children.Add(pair);
 
             // ---------- janela ----------
-            card.MouseLeftButtonDown += (s, e) =>
+            MouseButtonEventHandler drag = (s, e) =>
             {
                 // arrastar solta a posição fixa
                 if (cfg.Anchor != "FREE") { cfg.Anchor = "FREE"; cfg.Save(); RefreshAnchorMenu(); }
                 try { DragMove(); } catch { }
             };
+            card.MouseLeftButtonDown += drag;
+            tab.MouseLeftButtonDown += drag;
             card.MouseWheel += (s, e) => Cmd(e.Delta > 0 ? "volup" : "voldown");
             card.ContextMenu = BuildMenu();
+            tab.ContextMenu = card.ContextMenu;
             LocationChanged += (s, e) => { saveTimer.Stop(); saveTimer.Start(); };
             SizeChanged += (s, e) => ApplyAnchor();
             saveTimer.Tick += (s, e) =>
@@ -455,6 +478,7 @@ namespace CapsulaDock
             m.Items.Add(Check("Sempre por cima", cfg.Topmost, v => { cfg.Topmost = v; Topmost = v; }));
             m.Items.Add(Check("Modo compacto", cfg.Compact, v => { cfg.Compact = v; ApplyCompact(); }));
             m.Items.Add(Check("Mostrar volume", cfg.ShowVolume, v => { cfg.ShowVolume = v; ApplyCompact(); }));
+            m.Items.Add(Check("Aba de bloquear e rolar vídeos", cfg.ShowTab, v => { cfg.ShowTab = v; RenderPanel(); }));
             m.Items.Add(Check("Fundo com a cor do álbum", cfg.AlbumColor, v => { cfg.AlbumColor = v; ApplyAlbumColor(); }));
             m.Items.Add(new Separator());
             m.Items.Add(Check("Avisar ao trocar de música", cfg.Notify, v => cfg.Notify = v));
@@ -589,6 +613,7 @@ namespace CapsulaDock
 
         void ShowPair(string message = null)
         {
+            tab.Visibility = Visibility.Collapsed;
             player.Visibility = Visibility.Collapsed;
             pair.Visibility = Visibility.Visible;
             hostBox.Text = cfg.Host;
@@ -952,8 +977,13 @@ namespace CapsulaDock
             if (st == null) return;
             SetTile(tileTorch, st.Torch);
             tileShot.Visibility = st.CanShot ? Visibility.Visible : Visibility.Collapsed;
-            tileLock.Visibility = st.CanLock ? Visibility.Visible : Visibility.Collapsed;
-            videoRow.Visibility = st.CanScroll ? Visibility.Visible : Visibility.Collapsed;
+            // aba: só com o que dá para usar agora
+            var vis = st.CanScroll ? Visibility.Visible : Visibility.Collapsed;
+            tabLock.Visibility = st.CanLock ? Visibility.Visible : Visibility.Collapsed;
+            tabPrev.Visibility = tabTap.Visibility = tabNext.Visibility = vis;
+            tabSep.Visibility = st.CanLock && st.CanScroll ? Visibility.Visible : Visibility.Collapsed;
+            tab.Visibility = cfg.ShowTab && pair.Visibility != Visibility.Visible && (st.CanLock || st.CanScroll)
+                ? Visibility.Visible : Visibility.Collapsed;
             torchRow.Visibility = st.Torch && st.TorchMax > 1 ? Visibility.Visible : Visibility.Collapsed;
             torchBar.Set(st.TorchLevel / (double)st.TorchMax);
             brightRow.Visibility = st.Bright >= 0 ? Visibility.Visible : Visibility.Collapsed;

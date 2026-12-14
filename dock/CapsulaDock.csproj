@@ -15,7 +15,7 @@
     <Product>Capsula Dock</Product>
     <Company>Capsula</Company>
     <!-- suba este número quando o dock mudar: o dock instalado avisa que há atualização -->
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
