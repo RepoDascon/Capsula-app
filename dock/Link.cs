@@ -43,6 +43,9 @@ namespace CapsulaDock
         public bool CanShot, CanLock;
         /// <summary>A Cápsula pode deslizar a tela (modo Acessibilidade).</summary>
         public bool CanScroll;
+        /// <summary>Muda quando a fila muda; Queue = quantas músicas há depois da atual (0 = sem fila).</summary>
+        public long Qv;
+        public int QueueCount;
         public DateTime ReceivedAt;
 
         /// <summary>Posição estimada agora (o celular só manda quando algo muda).</summary>
@@ -181,8 +184,44 @@ namespace CapsulaDock
                 CanShot = Convert.ToBoolean(g("canShot") ?? false),
                 CanLock = Convert.ToBoolean(g("canLock") ?? false),
                 CanScroll = Convert.ToBoolean(g("canScroll") ?? false),
+                Qv = Convert.ToInt64(g("qv") ?? 0),
+                QueueCount = Convert.ToInt32(g("queue") ?? 0),
                 ReceivedAt = DateTime.UtcNow,
             };
+        }
+
+        public class QueueItem
+        {
+            public long Id;
+            public string Title, Artist;
+        }
+
+        /// <summary>Próximas músicas da fila do player do celular.</summary>
+        public static async Task<List<QueueItem>> Queue(Config c)
+        {
+            var list = new List<QueueItem>();
+            try
+            {
+                using (var cts = new CancellationTokenSource(5000))
+                {
+                    var resp = await Http.GetAsync(Url(c, "/queue"), cts.Token);
+                    if (!resp.IsSuccessStatusCode) return list;
+                    var arr = Json.Deserialize<object[]>(await resp.Content.ReadAsStringAsync());
+                    foreach (var o in arr ?? new object[0])
+                    {
+                        var d = o as Dictionary<string, object>;
+                        if (d == null) continue;
+                        list.Add(new QueueItem
+                        {
+                            Id = Convert.ToInt64(d["id"]),
+                            Title = Convert.ToString(d["title"]),
+                            Artist = Convert.ToString(d.ContainsKey("artist") ? d["artist"] : ""),
+                        });
+                    }
+                }
+            }
+            catch { }
+            return list;
         }
 
         public static async Task<byte[]> Art(Config c)

@@ -82,6 +82,7 @@ object PcLink {
         scope.launch { Torch.on.collect { republishSoon() } }
         scope.launch { Torch.level.collect { republishSoon() } }
         scope.launch { BudsBattery.levels.collect { republishSoon() } }
+        scope.launch { MediaHub.queueVersion.collect { republishSoon() } }
         try {
             ctx.contentResolver.registerContentObserver(
                 android.provider.Settings.System.getUriFor(android.provider.Settings.System.SCREEN_BRIGHTNESS), false, brightObserver,
@@ -179,6 +180,9 @@ object PcLink {
             o.put("dur", m.duration)
         }
         o.put("has", m != null)
+        // fila: o PC busca a lista em /queue quando "qv" muda
+        o.put("qv", MediaHub.queueVersion.value * 1000 + (m?.title?.hashCode()?.toLong()?.and(0x3FF) ?: 0))
+        o.put("queue", if (m != null) MediaHub.upcoming(1).size else 0)
         try {
             val am = ctx?.getSystemService(AudioManager::class.java)
             if (am != null) {
@@ -313,6 +317,13 @@ object PcLink {
                         if (jpg == null) respond(out, 404, "text/plain", ByteArray(0))
                         else respond(out, 200, "image/jpeg", jpg)
                     }
+                    "/queue" -> {
+                        val arr = org.json.JSONArray()
+                        val items = java.util.concurrent.FutureTask { MediaHub.upcoming() }.also { handler.post(it) }
+                            .let { try { it.get(2, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) { emptyList() } }
+                        items.forEach { (id, t, a) -> arr.put(JSONObject().put("id", id).put("title", t).put("artist", a)) }
+                        respond(out, 200, "application/json; charset=utf-8", arr.toString().toByteArray(Charsets.UTF_8))
+                    }
                     "/cmd" -> {
                         val c = query["c"].orEmpty()
                         val ms = query["ms"]?.toLongOrNull() ?: query["v"]?.toLongOrNull()
@@ -350,6 +361,7 @@ object PcLink {
             }
             "lock" -> ScreenLock.lock(ctx)
             "shot" -> CapsuleHost.instance?.run(Action.SCREENSHOT, "")
+            "queue" -> if (ms != null) MediaHub.skipToQueue(ms)
             "scrollNext" -> ScrollControl.gesture(CapsuleService.instance, up = true)
             "scrollPrev" -> ScrollControl.gesture(CapsuleService.instance, up = false)
             "scrollTap" -> ScrollControl.gesture(CapsuleService.instance, up = null)

@@ -60,7 +60,26 @@ object MediaHub {
             if (state?.state == PlaybackState.STATE_PLAYING) publish() else refresh()
         }
         override fun onSessionDestroyed() = refresh()
+        override fun onQueueChanged(queue: MutableList<android.media.session.MediaSession.QueueItem>?) {
+            queueVersion.value++
+        }
     }
+
+    /** Muda quando a fila do player muda (o PC busca de novo). */
+    val queueVersion = MutableStateFlow(0L)
+
+    /** Próximas da fila (depois da atual), nos apps que informam a fila. id, título, artista. */
+    fun upcoming(max: Int = 15): List<Triple<Long, String, String>> {
+        val c = current ?: return emptyList()
+        val q = try { c.queue } catch (_: Exception) { null } ?: return emptyList()
+        val active = c.playbackState?.activeQueueItemId ?: -1L
+        val start = q.indexOfFirst { it.queueId == active }.let { if (it < 0) 0 else it + 1 }
+        return q.drop(start).take(max).map {
+            Triple(it.queueId, it.description.title?.toString().orEmpty(), it.description.subtitle?.toString().orEmpty())
+        }
+    }
+
+    fun skipToQueue(id: Long) { current?.transportControls?.skipToQueueItem(id) }
 
     fun attach(ctx: Context) {
         appCtx = ctx.applicationContext

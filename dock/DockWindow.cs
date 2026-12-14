@@ -24,7 +24,7 @@ namespace CapsulaDock
         const string GPrev = "", GNext = "", GPlay = "", GPause = "", GMusic = "",
             GClose = "", GVolume = "", GMute = "", GMore = "\uE712",
             GLight = "\uE82F", GShot = "\uE722", GLock = "\uE72E", GBright = "\uE706",
-            GUp = "\uE70E", GDown = "\uE70D";
+            GUp = "\uE70E", GDown = "\uE70D", GQueue = "\uE8FD";
         static readonly FontFamily Icons = new FontFamily("Segoe MDL2 Assets");
         static readonly FontFamily Ui = new FontFamily("Segoe UI Variable Text, Segoe UI");
         static readonly Brush White = Brushes.White;
@@ -51,6 +51,11 @@ namespace CapsulaDock
         readonly StackPanel panel, noiseRow;
         readonly Border tileTorch, tileShot;
         readonly Border tab, tabLock, tabPrev, tabTap, tabNext, tabSep;
+        // fila
+        readonly Border queueButton;
+        readonly System.Windows.Controls.Primitives.Popup queuePopup;
+        readonly StackPanel queueList;
+        long queueShownFor = -1;
         readonly StackPanel tabBox;
         readonly Border[] noiseSegs = new Border[3];
         readonly System.Collections.Generic.List<Border> panelTiles = new System.Collections.Generic.List<Border>();
@@ -133,6 +138,25 @@ namespace CapsulaDock
             stack.Children.Add(card);
             Content = stack;
 
+            // lista das próximas músicas (abre por cima ou por baixo do dock)
+            queueList = new StackPanel { Margin = new Thickness(6) };
+            queuePopup = new System.Windows.Controls.Primitives.Popup
+            {
+                AllowsTransparency = true,
+                StaysOpen = false,
+                PlacementTarget = card,
+                Child = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(0xF5, 0x1C, 0x1B, 0x21)),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(14),
+                    Width = 320,
+                    Margin = new Thickness(0, 6, 0, 6),
+                    Child = new ScrollViewer { MaxHeight = 360, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = queueList },
+                },
+            };
+
             // ---------- player ----------
             player = new Grid { Margin = new Thickness(10) };
             for (int i = 0; i < 3; i++) player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -162,6 +186,10 @@ namespace CapsulaDock
             play.Margin = new Thickness(6, 0, 6, 0);
             controls.Children.Add(play);
             controls.Children.Add(IconButton(GNext, 34, false, () => Cmd("next")));
+            queueButton = IconButton(GQueue, 28, false, ToggleQueue);
+            queueButton.ToolTip = "Próximas da fila";
+            queueButton.Visibility = Visibility.Collapsed;
+            controls.Children.Add(queueButton);
             controls.Children.Add(IconButton(GMore, 28, false, () =>
             {
                 cfg.ShowControls = !cfg.ShowControls;
@@ -320,6 +348,7 @@ namespace CapsulaDock
             {
                 HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
                 SetHotkeys(cfg.Hotkeys);
+                if (cfg.MediaKeys) SetMediaKeys(true);
             };
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged += (s, e) => Dispatcher.BeginInvoke(new Action(ApplyAnchor));
             Closing += (s, e) => { if (!closing) { e.Cancel = true; Hide(); } };
@@ -422,6 +451,62 @@ namespace CapsulaDock
             return g;
         }
 
+        // ---------- fila ----------
+
+        async void ToggleQueue()
+        {
+            if (queuePopup.IsOpen) { queuePopup.IsOpen = false; return; }
+            // abre para o lado com espaço: dock embaixo → lista para cima
+            var bottomHalf = Top + ActualHeight / 2 > SystemParameters.WorkArea.Top + SystemParameters.WorkArea.Height / 2;
+            queuePopup.Placement = bottomHalf ? System.Windows.Controls.Primitives.PlacementMode.Top
+                : System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            queueList.Children.Clear();
+            queueList.Children.Add(new TextBlock { Text = "Carregando a fila…", Foreground = Soft, FontSize = 12, Margin = new Thickness(10, 8, 10, 8) });
+            queuePopup.IsOpen = true;
+            await FillQueue();
+        }
+
+        async Task FillQueue()
+        {
+            var st = state;
+            queueShownFor = st?.Qv ?? -1;
+            var items = await Link.Queue(cfg);
+            queueList.Children.Clear();
+            queueList.Children.Add(new TextBlock
+            {
+                Text = "A seguir", Foreground = Soft, FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new Thickness(10, 6, 10, 4),
+            });
+            if (items.Count == 0)
+            {
+                queueList.Children.Add(new TextBlock
+                {
+                    Text = "Este app não mostra a fila.", Foreground = Soft, FontSize = 12, Margin = new Thickness(10, 4, 10, 8),
+                });
+                return;
+            }
+            foreach (var it in items)
+            {
+                var id = it.Id;
+                var sp = new StackPanel();
+                sp.Children.Add(new TextBlock { Text = it.Title, Foreground = White, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
+                if (!string.IsNullOrEmpty(it.Artist))
+                    sp.Children.Add(new TextBlock { Text = it.Artist, Foreground = Soft, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis });
+                var row = new Border
+                {
+                    CornerRadius = new CornerRadius(10), Padding = new Thickness(10, 6, 10, 6), Cursor = Cursors.Hand,
+                    Background = Brushes.Transparent, Child = sp, ToolTip = "Tocar agora",
+                };
+                row.MouseEnter += (s, e) => row.Background = Hover;
+                row.MouseLeave += (s, e) => row.Background = Brushes.Transparent;
+                row.MouseLeftButtonUp += (s, e) =>
+                {
+                    Cmd("queue", id);
+                    queuePopup.IsOpen = false;
+                };
+                queueList.Children.Add(row);
+            }
+        }
+
         static Border TextButton(string text, bool primary, Action onClick)
         {
             var normal = primary ? (Brush)White : Faint;
@@ -483,6 +568,17 @@ namespace CapsulaDock
             m.Items.Add(new Separator());
             m.Items.Add(Check("Avisar ao trocar de música", cfg.Notify, v => cfg.Notify = v));
             m.Items.Add(Check("Atalhos: Ctrl+Alt + Espaço, ← →, ↑ ↓, PgUp/PgDn", cfg.Hotkeys, v => { cfg.Hotkeys = v; SetHotkeys(v); }));
+            MenuItem mk = null;
+            mk = Check("Teclas de mídia do teclado controlam o celular", cfg.MediaKeys, v =>
+            {
+                cfg.MediaKeys = v;
+                if (!SetMediaKeys(v) && v)
+                {
+                    MessageBox.Show(this, "Outro programa já usa as teclas de mídia, então nem todas puderam ser usadas pelo dock.",
+                        "Capsula Dock", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+            });
+            m.Items.Add(mk);
             var auto = new MenuItem { Header = "Iniciar com o Windows", IsCheckable = true, IsChecked = Config.AutoStart };
             auto.Click += (s, e) => Config.AutoStart = auto.IsChecked;
             m.Items.Add(auto);
@@ -544,6 +640,7 @@ namespace CapsulaDock
             closing = true;
             cts.Cancel();
             SetHotkeys(false);
+            SetMediaKeys(false);
             cfg.Left = Left;
             cfg.Top = Top;
             cfg.Save();
@@ -634,6 +731,25 @@ namespace CapsulaDock
         static readonly uint[] HotVks = { 0x20, 0x27, 0x25, 0x26, 0x28, 0x22, 0x21 };
         static readonly string[] HotCmds = { "toggle", "next", "prev", "volup", "voldown", "scrollNext", "scrollPrev" };
 
+        // teclas de mídia do teclado (sem modificador): play/pause, próxima, anterior
+        static readonly int[] MediaIds = { 21, 22, 23 };
+        static readonly uint[] MediaVks = { 0xB3, 0xB0, 0xB1 };
+        static readonly string[] MediaCmds = { "toggle", "next", "prev" };
+
+        /// <summary>Liga/desliga as teclas de mídia. Retorna false se outro programa já as usa.</summary>
+        bool SetMediaKeys(bool on)
+        {
+            var h = new WindowInteropHelper(this).Handle;
+            if (h == IntPtr.Zero) return true;
+            var ok = true;
+            for (int i = 0; i < MediaIds.Length; i++)
+            {
+                UnregisterHotKey(h, MediaIds[i]);
+                if (on && !RegisterHotKey(h, MediaIds[i], ModNoRepeat, MediaVks[i])) ok = false;
+            }
+            return ok;
+        }
+
         void SetHotkeys(bool on)
         {
             var h = new WindowInteropHelper(this).Handle;
@@ -653,6 +769,12 @@ namespace CapsulaDock
                 if (i >= 0)
                 {
                     if (HotCmds[i] == "toggle") TogglePlay(); else Cmd(HotCmds[i]);
+                    handled = true;
+                }
+                var j = Array.IndexOf(MediaIds, wParam.ToInt32());
+                if (j >= 0)
+                {
+                    if (MediaCmds[j] == "toggle") TogglePlay(); else Cmd(MediaCmds[j]);
                     handled = true;
                 }
             }
@@ -977,6 +1099,8 @@ namespace CapsulaDock
             if (st == null) return;
             SetTile(tileTorch, st.Torch);
             tileShot.Visibility = st.CanShot ? Visibility.Visible : Visibility.Collapsed;
+            queueButton.Visibility = st.Has && st.QueueCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (queuePopup.IsOpen && st.Qv != queueShownFor) { var _ = FillQueue(); }
             // aba: só com o que dá para usar agora
             var vis = st.CanScroll ? Visibility.Visible : Visibility.Collapsed;
             tabLock.Visibility = st.CanLock ? Visibility.Visible : Visibility.Collapsed;
