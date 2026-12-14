@@ -132,6 +132,35 @@ object ScrollControl {
         if (up == null) tapCenter(s) else swipe(up, s)
     }
 
+    /**
+     * Toques duplos pedidos pelo PC: "like" no meio da tela (curtir no Reels/TikTok/Shorts),
+     * "fwd"/"back" no lado direito/esquerdo do vídeo (avançar/voltar 10 s no YouTube).
+     */
+    fun doubleTap(service: AccessibilityService?, where: String) {
+        val s = service ?: return
+        val m = s.resources.displayMetrics
+        val w = m.widthPixels.toFloat()
+        val h = m.heightPixels.toFloat()
+        val x = when (where) { "fwd" -> w * 0.82f; "back" -> w * 0.18f; else -> w / 2f }
+        val y = when {
+            where == "like" -> h / 2f
+            w > h -> h / 2f // vídeo em tela cheia (deitado)
+            else -> 24 * m.density + w * 9f / 32f // vídeo no topo da tela (em pé)
+        }
+        val p1 = Path().apply { moveTo(x, y) }
+        val p2 = Path().apply { moveTo(x, y) }
+        try {
+            s.dispatchGesture(
+                GestureDescription.Builder()
+                    .addStroke(GestureDescription.StrokeDescription(p1, 0, 40))
+                    .addStroke(GestureDescription.StrokeDescription(p2, 130, 40))
+                    .build(),
+                null, null,
+            )
+        } catch (_: Exception) {
+        }
+    }
+
     /** Desliza no meio da tela: para cima = próximo vídeo. */
     private fun swipe(up: Boolean, given: AccessibilityService? = null) {
         val s = given ?: svc ?: return

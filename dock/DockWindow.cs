@@ -24,7 +24,8 @@ namespace CapsulaDock
         const string GPrev = "", GNext = "", GPlay = "", GPause = "", GMusic = "",
             GClose = "", GVolume = "", GMute = "", GMore = "\uE712",
             GLight = "\uE82F", GShot = "\uE722", GLock = "\uE72E", GBright = "\uE706",
-            GUp = "\uE70E", GDown = "\uE70D", GQueue = "\uE8FD";
+            GUp = "\uE70E", GDown = "\uE70D", GQueue = "\uE8FD",
+            GHeart = "\uEB51", GBack = "\uE72B", GHome = "\uE80F", GRecents = "\uE7C4", GNotifs = "\uE91C", GQuick = "\uE713";
         static readonly FontFamily Icons = new FontFamily("Segoe MDL2 Assets");
         static readonly FontFamily Ui = new FontFamily("Segoe UI Variable Text, Segoe UI");
         static readonly Brush White = Brushes.White;
@@ -50,7 +51,9 @@ namespace CapsulaDock
         // controles do painel da Cápsula
         readonly StackPanel panel, noiseRow;
         readonly Border tileTorch, tileShot;
-        readonly Border tab, tabLock, tabPrev, tabTap, tabNext, tabSep;
+        readonly Border tab, tabLock, tabSep;
+        readonly StackPanel tabVideo, tabNav;
+        DateTime wheelAt = DateTime.MinValue;
         // fila
         readonly Border queueButton;
         readonly System.Windows.Controls.Primitives.Popup queuePopup;
@@ -102,21 +105,30 @@ namespace CapsulaDock
             card.Child = root;
 
             // aba presa no alto à direita do dock: bloquear a tela e rolar vídeos
-            tabBox = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(4, 3, 4, 2) };
-            tabLock = IconButton(GLock, 30, false, () => Cmd("lock"));
-            tabLock.ToolTip = "Bloquear a tela do celular";
-            tabPrev = IconButton(GUp, 30, false, () => Cmd("scrollPrev"));
-            tabPrev.ToolTip = "Vídeo anterior (Ctrl+Alt+PgUp)";
-            tabTap = IconButton(GPause, 30, false, () => Cmd("scrollTap"));
-            tabTap.ToolTip = "Pausar/continuar o vídeo";
-            tabNext = IconButton(GDown, 30, false, () => Cmd("scrollNext"));
-            tabNext.ToolTip = "Próximo vídeo (Ctrl+Alt+PgDn)";
+            // linha 1: bloquear │ vídeos (anterior, pausar, próximo, curtir, −10 s, +10 s)
+            // linha 2: navegar pelo celular (voltar, início, recentes, notificações, ajustes rápidos)
+            tabBox = new StackPanel { Margin = new Thickness(4, 3, 4, 2) };
+            var row1 = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            tabLock = Tip(IconButton(GLock, 30, false, () => Cmd("lock")), "Bloquear a tela do celular");
             tabSep = new Border { Width = 1, Margin = new Thickness(4, 7, 4, 7), Background = Faint };
-            tabBox.Children.Add(tabLock);
-            tabBox.Children.Add(tabSep);
-            tabBox.Children.Add(tabPrev);
-            tabBox.Children.Add(tabTap);
-            tabBox.Children.Add(tabNext);
+            tabVideo = new StackPanel { Orientation = Orientation.Horizontal };
+            tabVideo.Children.Add(Tip(IconButton(GUp, 30, false, () => Cmd("scrollPrev")), "Vídeo anterior (Ctrl+Alt+PgUp ou rodinha para cima)"));
+            tabVideo.Children.Add(Tip(IconButton(GPause, 30, false, () => Cmd("scrollTap")), "Pausar/continuar o vídeo"));
+            tabVideo.Children.Add(Tip(IconButton(GDown, 30, false, () => Cmd("scrollNext")), "Próximo vídeo (Ctrl+Alt+PgDn ou rodinha para baixo)"));
+            tabVideo.Children.Add(Tip(IconButton(GHeart, 30, false, () => Cmd("like")), "Curtir (dois toques no vídeo)"));
+            tabVideo.Children.Add(Tip(TextIconButton("−10", 30, () => Cmd("seekBack")), "Voltar 10 s (YouTube)"));
+            tabVideo.Children.Add(Tip(TextIconButton("+10", 30, () => Cmd("seekFwd")), "Avançar 10 s (YouTube)"));
+            row1.Children.Add(tabLock);
+            row1.Children.Add(tabSep);
+            row1.Children.Add(tabVideo);
+            tabNav = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            tabNav.Children.Add(Tip(IconButton(GBack, 30, false, () => Cmd("navBack")), "Voltar"));
+            tabNav.Children.Add(Tip(IconButton(GHome, 30, false, () => Cmd("navHome")), "Tela inicial"));
+            tabNav.Children.Add(Tip(IconButton(GRecents, 30, false, () => Cmd("navRecents")), "Apps recentes"));
+            tabNav.Children.Add(Tip(IconButton(GNotifs, 30, false, () => Cmd("navNotifs")), "Notificações"));
+            tabNav.Children.Add(Tip(IconButton(GQuick, 30, false, () => Cmd("navQuick")), "Configurações rápidas"));
+            tabBox.Children.Add(row1);
+            tabBox.Children.Add(tabNav);
             tab = new Border
             {
                 Background = cardBrush,
@@ -331,6 +343,14 @@ namespace CapsulaDock
             };
             card.MouseLeftButtonDown += drag;
             tab.MouseLeftButtonDown += drag;
+            tab.MouseWheel += (s, e) =>
+            {
+                // sobre a aba, a rodinha rola os vídeos (um por vez); no resto do dock, é volume
+                e.Handled = true;
+                if (state == null || !state.CanScroll || (DateTime.UtcNow - wheelAt).TotalMilliseconds < 450) return;
+                wheelAt = DateTime.UtcNow;
+                Cmd(e.Delta < 0 ? "scrollNext" : "scrollPrev");
+            };
             card.MouseWheel += (s, e) => Cmd(e.Delta > 0 ? "volup" : "voldown");
             card.ContextMenu = BuildMenu();
             tab.ContextMenu = card.ContextMenu;
@@ -507,6 +527,23 @@ namespace CapsulaDock
             }
         }
 
+        static Border Tip(Border b, string tip)
+        {
+            b.ToolTip = tip;
+            return b;
+        }
+
+        /// <summary>Botão redondo com texto curto no lugar do ícone (ex.: "+10").</summary>
+        static Border TextIconButton(string text, double size, Action onClick)
+        {
+            var b = IconButton(text, size, false, onClick);
+            var tb = (TextBlock)b.Child;
+            tb.FontFamily = Ui;
+            tb.FontSize = 11;
+            tb.FontWeight = FontWeights.SemiBold;
+            return b;
+        }
+
         static Border TextButton(string text, bool primary, Action onClick)
         {
             var normal = primary ? (Brush)White : Faint;
@@ -564,6 +601,7 @@ namespace CapsulaDock
             m.Items.Add(Check("Modo compacto", cfg.Compact, v => { cfg.Compact = v; ApplyCompact(); }));
             m.Items.Add(Check("Mostrar volume", cfg.ShowVolume, v => { cfg.ShowVolume = v; ApplyCompact(); }));
             m.Items.Add(Check("Aba de bloquear e rolar vídeos", cfg.ShowTab, v => { cfg.ShowTab = v; RenderPanel(); }));
+            m.Items.Add(Check("Botões de navegação do celular na aba", cfg.ShowNav, v => { cfg.ShowNav = v; RenderPanel(); }));
             m.Items.Add(Check("Fundo com a cor do álbum", cfg.AlbumColor, v => { cfg.AlbumColor = v; ApplyAlbumColor(); }));
             m.Items.Add(new Separator());
             m.Items.Add(Check("Avisar ao trocar de música", cfg.Notify, v => cfg.Notify = v));
@@ -1104,7 +1142,8 @@ namespace CapsulaDock
             // aba: só com o que dá para usar agora
             var vis = st.CanScroll ? Visibility.Visible : Visibility.Collapsed;
             tabLock.Visibility = st.CanLock ? Visibility.Visible : Visibility.Collapsed;
-            tabPrev.Visibility = tabTap.Visibility = tabNext.Visibility = vis;
+            tabVideo.Visibility = vis;
+            tabNav.Visibility = st.CanScroll && cfg.ShowNav ? Visibility.Visible : Visibility.Collapsed;
             tabSep.Visibility = st.CanLock && st.CanScroll ? Visibility.Visible : Visibility.Collapsed;
             tab.Visibility = cfg.ShowTab && pair.Visibility != Visibility.Visible && (st.CanLock || st.CanScroll)
                 ? Visibility.Visible : Visibility.Collapsed;

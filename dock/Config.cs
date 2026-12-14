@@ -26,6 +26,7 @@ namespace CapsulaDock
         public bool AutoCheck = true;
         public bool ShowTab = true;
         public bool MediaKeys = false;
+        public bool ShowNav = true;
 
         static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "CapsulaDock");
         static string FilePath => Path.Combine(Dir, "config.ini");
@@ -62,6 +63,7 @@ namespace CapsulaDock
                 if (d.TryGetValue("autocheck", out v)) c.AutoCheck = v == "1";
                 if (d.TryGetValue("tab", out v)) c.ShowTab = v == "1";
                 if (d.TryGetValue("mediakeys", out v)) c.MediaKeys = v == "1";
+                if (d.TryGetValue("nav", out v)) c.ShowNav = v == "1";
                 if (c.Port <= 0) c.Port = 47810;
             }
             catch { }
@@ -92,6 +94,7 @@ namespace CapsulaDock
                     "autocheck=" + (AutoCheck ? "1" : "0"),
                     "tab=" + (ShowTab ? "1" : "0"),
                     "mediakeys=" + (MediaKeys ? "1" : "0"),
+                    "nav=" + (ShowNav ? "1" : "0"),
                 });
             }
             catch { }

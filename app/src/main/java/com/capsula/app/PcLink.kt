@@ -362,6 +362,18 @@ object PcLink {
             "lock" -> ScreenLock.lock(ctx)
             "shot" -> CapsuleHost.instance?.run(Action.SCREENSHOT, "")
             "queue" -> if (ms != null) MediaHub.skipToQueue(ms)
+            "like" -> ScrollControl.doubleTap(CapsuleService.instance, "like")
+            "seekFwd" -> ScrollControl.doubleTap(CapsuleService.instance, "fwd")
+            "seekBack" -> ScrollControl.doubleTap(CapsuleService.instance, "back")
+            "navBack", "navHome", "navRecents", "navNotifs", "navQuick" -> CapsuleService.instance?.performGlobalAction(
+                when (c) {
+                    "navBack" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+                    "navHome" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME
+                    "navRecents" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS
+                    "navNotifs" -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
+                    else -> android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                }
+            )
             "scrollNext" -> ScrollControl.gesture(CapsuleService.instance, up = true)
             "scrollPrev" -> ScrollControl.gesture(CapsuleService.instance, up = false)
             "scrollTap" -> ScrollControl.gesture(CapsuleService.instance, up = null)
