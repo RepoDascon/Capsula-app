@@ -52,10 +52,14 @@ namespace CapsulaDock
         readonly UniformGrid videoRow;
         readonly Border tileTorch, tileShot, tileLock;
         readonly Border[] noiseSegs = new Border[3];
+        readonly System.Collections.Generic.List<Border> panelTiles = new System.Collections.Generic.List<Border>();
+        static readonly string[] NoiseLong = { "Desligado", "Ambiente", "Cancelar ruído" };
+        static readonly string[] NoiseShort = { "Off", "Amb.", "ANC" };
         readonly Grid brightRow, torchRow;
         readonly SliderBar brightBar, torchBar;
         // menu
-        MenuItem updateItem, anchorMenu;
+        MenuItem updateItem, anchorMenu, checkItem;
+        bool checking;
 
         MediaState state;
         long artVersion = -1;
@@ -69,7 +73,7 @@ namespace CapsulaDock
         UpdateInfo update;
         readonly DispatcherTimer saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
 
-        public DockWindow()
+        public DockWindow(bool justUpdated = false)
         {
             Title = "Capsula Dock";
             WindowStyle = WindowStyle.None;
@@ -190,12 +194,20 @@ namespace CapsulaDock
             tiles.Children.Add(tileTorch);
             tiles.Children.Add(tileShot);
             tiles.Children.Add(tileLock);
+            panelTiles.AddRange(new[] { tileTorch, tileShot, tileLock });
             panel.Children.Add(tiles);
             // rolar vídeos (Reels, TikTok, Shorts…) no app aberto no celular
             videoRow = new UniformGrid { Rows = 1, Margin = new Thickness(0, 8, 0, 0) };
-            videoRow.Children.Add(Tile(GUp, "Vídeo anterior", () => Cmd("scrollPrev")));
-            videoRow.Children.Add(Tile(GPause, "Pausar vídeo", () => Cmd("scrollTap")));
-            videoRow.Children.Add(Tile(GDown, "Próximo vídeo", () => Cmd("scrollNext")));
+            foreach (var t in new[]
+            {
+                Tile(GUp, "Vídeo anterior", () => Cmd("scrollPrev")),
+                Tile(GPause, "Pausar vídeo", () => Cmd("scrollTap")),
+                Tile(GDown, "Próximo vídeo", () => Cmd("scrollNext")),
+            })
+            {
+                videoRow.Children.Add(t);
+                panelTiles.Add(t);
+            }
             panel.Children.Add(videoRow);
             // lanterna (intensidade)
             torchBar = new SliderBar(Faint, White) { Changed = (f, fin) => { if (state != null) Cmd("torchLevel", (long)Math.Max(1, Math.Round(f * state.TorchMax))); } };
@@ -210,7 +222,7 @@ namespace CapsulaDock
             var seg = new Border { CornerRadius = new CornerRadius(16), Background = Faint, Padding = new Thickness(3) };
             var segGrid = new UniformGrid { Rows = 1 };
             var modes = new[] { 0, 2, 1 }; // desligado, ambiente, cancelar
-            var names = new[] { "Desligado", "Ambiente", "Cancelar ruído" };
+            var names = NoiseLong;
             for (int i = 0; i < 3; i++)
             {
                 var mode = modes[i];
@@ -298,6 +310,8 @@ namespace CapsulaDock
             if (cfg.Paired) ShowPlayer(); else ShowPair();
             Loop();
             CheckUpdates();
+            if (justUpdated)
+                tray?.ShowBalloonTip(4000, "Capsula Dock atualizado", "Agora na versão " + Updater.CurrentText + ".", System.Windows.Forms.ToolTipIcon.Info);
         }
 
         // ---------- montagem da interface ----------
@@ -452,6 +466,13 @@ namespace CapsulaDock
             updateItem = new MenuItem { Header = "Atualizar o dock", Visibility = Visibility.Collapsed, FontWeight = FontWeights.SemiBold };
             updateItem.Click += (s, e) => ApplyUpdate();
             m.Items.Add(updateItem);
+            var upd = new MenuItem { Header = "Atualizações" };
+            upd.Items.Add(new MenuItem { Header = "Versão instalada: " + Updater.CurrentText, IsEnabled = false });
+            checkItem = new MenuItem { Header = "Verificar agora" };
+            checkItem.Click += (s, e) => CheckNow();
+            upd.Items.Add(checkItem);
+            upd.Items.Add(Check("Verificar sozinho (a cada 6 horas)", cfg.AutoCheck, v => cfg.AutoCheck = v));
+            m.Items.Add(upd);
             var repair = new MenuItem { Header = "Conectar a outro celular…" };
             repair.Click += (s, e) => ShowPair();
             m.Items.Add(repair);
@@ -548,8 +569,13 @@ namespace CapsulaDock
         {
             info.Visibility = cfg.Compact ? Visibility.Collapsed : Visibility.Visible;
             progress.Visibility = cfg.Compact ? Visibility.Collapsed : Visibility.Visible;
-            volumeRow.Visibility = cfg.ShowVolume && !cfg.Compact ? Visibility.Visible : Visibility.Collapsed;
-            panel.Visibility = cfg.ShowControls && !cfg.Compact ? Visibility.Visible : Visibility.Collapsed;
+            // no compacto o volume e o painel continuam, só com ícones (sem os nomes)
+            volumeRow.Visibility = cfg.ShowVolume ? Visibility.Visible : Visibility.Collapsed;
+            panel.Visibility = cfg.ShowControls ? Visibility.Visible : Visibility.Collapsed;
+            foreach (var t in panelTiles)
+                ((StackPanel)t.Child).Children[1].Visibility = cfg.Compact ? Visibility.Collapsed : Visibility.Visible;
+            for (int i = 0; i < 3; i++)
+                ((TextBlock)noiseSegs[i].Child).Text = cfg.Compact ? NoiseShort[i] : NoiseLong[i];
             art.Width = art.Height = cfg.Compact ? 42 : 56;
             art.Margin = new Thickness(0, 0, cfg.Compact ? 8 : 0, 0);
         }
@@ -610,19 +636,63 @@ namespace CapsulaDock
 
         // ---------- atualização ----------
 
+        /// <summary>Confere sozinho ao abrir e a cada 6 horas (se ligado).</summary>
         async void CheckUpdates()
         {
+            await Task.Delay(TimeSpan.FromSeconds(20)); // deixa a conexão com o celular ir primeiro
             while (!closing)
             {
-                var u = await Updater.Check();
-                if (u != null && (update == null || u.Version > update.Version))
+                if (cfg.AutoCheck)
                 {
-                    update = u;
-                    updateItem.Header = "Atualizar o dock (versão " + u.Version + ")";
-                    updateItem.Visibility = Visibility.Visible;
-                    tray?.ShowBalloonTip(6000, "Nova versão do Capsula Dock", "Clique aqui (ou no menu do dock) para atualizar.", System.Windows.Forms.ToolTipIcon.Info);
+                    var r = await Updater.CheckDetailed();
+                    if (r.Status == UpdateStatus.Newer) Offer(r.Info, false);
                 }
                 await Task.Delay(TimeSpan.FromHours(6));
+            }
+        }
+
+        /// <summary>Botão "Verificar agora": sempre responde (tem versão nova, já está atualizado ou sem internet).</summary>
+        async void CheckNow()
+        {
+            if (checking) return;
+            checking = true;
+            checkItem.Header = "Verificando…";
+            var r = await Updater.CheckDetailed();
+            checking = false;
+            checkItem.Header = "Verificar agora";
+            switch (r.Status)
+            {
+                case UpdateStatus.Newer:
+                    Offer(r.Info, true);
+                    break;
+                case UpdateStatus.UpToDate:
+                    MessageBox.Show(this, "Você já tem a versão mais recente (" + Updater.CurrentText + ").", "Capsula Dock",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    break;
+                default:
+                    MessageBox.Show(this, "Não consegui verificar agora. Confira a internet e tente de novo.", "Capsula Dock",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    break;
+            }
+        }
+
+        /// <summary>Mostra a versão nova no menu; se o pedido foi manual, pergunta na hora.</summary>
+        void Offer(UpdateInfo u, bool ask)
+        {
+            var isNew = update == null || u.Version > update.Version;
+            update = u;
+            updateItem.Header = "Atualizar para a versão " + u.Version;
+            updateItem.Visibility = Visibility.Visible;
+            if (ask)
+            {
+                var ok = MessageBox.Show(this,
+                    "Há uma versão nova do Capsula Dock: " + u.Version + " (você tem a " + Updater.CurrentText + ").\n\nAtualizar agora? O dock fecha e abre de novo sozinho.",
+                    "Capsula Dock", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                if (ok == MessageBoxResult.Yes) ApplyUpdate();
+            }
+            else if (isNew)
+            {
+                tray?.ShowBalloonTip(6000, "Nova versão do Capsula Dock (" + u.Version + ")", "Clique aqui para atualizar.", System.Windows.Forms.ToolTipIcon.Info);
             }
         }
 
@@ -630,8 +700,12 @@ namespace CapsulaDock
         {
             if (update == null) return;
             updateItem.Header = "Baixando a atualização…";
-            if (await Updater.Apply(update)) Quit();
-            else updateItem.Header = "Não deu para atualizar — tente de novo";
+            updateItem.IsEnabled = false;
+            if (await Updater.Apply(update)) { Quit(); return; }
+            updateItem.IsEnabled = true;
+            updateItem.Header = "Não deu para atualizar — tentar de novo";
+            MessageBox.Show(this, "Não consegui baixar a atualização. Confira a internet e tente de novo.", "Capsula Dock",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         // ---------- pareamento ----------

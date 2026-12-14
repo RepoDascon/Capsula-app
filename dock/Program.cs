@@ -7,7 +7,7 @@ namespace CapsulaDock
     public static class Program
     {
         [STAThread]
-        public static void Main()
+        public static void Main(string[] args)
         {
             // uma cópia só
             bool first;
@@ -15,7 +15,7 @@ namespace CapsulaDock
             {
                 if (!first) return;
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                var win = new DockWindow();
+                var win = new DockWindow(args != null && Array.IndexOf(args, "--atualizado") >= 0);
                 win.Show();
                 app.Run();
             }
