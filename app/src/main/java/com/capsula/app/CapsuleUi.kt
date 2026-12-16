@@ -627,7 +627,7 @@ private val SizeSpring = spring<Dp>(dampingRatio = 0.8f, stiffness = 420f)
 internal val Orange = Color(0xFFFF9F0A)
 internal val Tomato = Color(0xFFFF6347)
 
-private val Rainbow = listOf(
+internal val Rainbow = listOf(
     Color(0xFFFF453A), Color(0xFFFF9F0A), Color(0xFFFFD60A), Color(0xFF32D74B),
     Color(0xFF64D2FF), Color(0xFF0A84FF), Color(0xFFBF5AF2),
 )

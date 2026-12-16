@@ -143,7 +143,24 @@ namespace CapsulaDock
                 cfg.Top = Top;
                 cfg.Save();
             };
-            Loaded += (s, e) => { PlaceOnScreen(); NotifySide(); };
+            Loaded += (s, e) =>
+            {
+                PlaceOnScreen();
+                NotifySide();
+                // ao iniciar com o Windows a barra de tarefas e a escala dos monitores ainda podem mudar:
+                // confere de novo a posição e o tamanho logo depois
+                var settle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+                int rounds = 0;
+                settle.Tick += (s2, e2) =>
+                {
+                    if (++rounds >= 3) settle.Stop();
+                    InvalidateMeasure();
+                    UpdateLayout();
+                    ApplyAnchor();
+                };
+                settle.Start();
+            };
+            DpiChanged += (s, e) => Dispatcher.BeginInvoke(new Action(() => { UpdateLayout(); ApplyAnchor(); }), DispatcherPriority.Loaded);
             SourceInitialized += (s, e) =>
             {
                 HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(WndProc);
