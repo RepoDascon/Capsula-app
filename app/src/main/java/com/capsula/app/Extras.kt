@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AirplanemodeActive
 import androidx.compose.material.icons.filled.AirplanemodeInactive
 import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BatteryFull
@@ -496,7 +497,7 @@ fun NotesPage(svc: CapsuleHost, cfg: Config) {
         }
         Spacer(Modifier.height(8.dp))
         if (cfg.notes.isEmpty()) {
-            EmptyText("Suas notas aparecem aqui")
+            EmptyText("Suas notas aparecem aqui. Toque numa nota para editar.")
         } else {
             Column(
                 Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
@@ -506,15 +507,18 @@ fun NotesPage(svc: CapsuleHost, cfg: Config) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                             .background(Color.White.copy(alpha = 0.08f))
-                            .clickable {
-                                ctx.getSystemService(ClipboardManager::class.java)
-                                    .setPrimaryClip(ClipData.newPlainText("nota", note))
-                                Toast.makeText(ctx, "Nota copiada", Toast.LENGTH_SHORT).show()
-                            }
+                            .clickable { svc.openQuickNote(i, note) }
                             .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(note, Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        IconButton({
+                            ctx.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText("nota", note))
+                            Toast.makeText(ctx, "Nota copiada", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Icon(Icons.Filled.ContentCopy, "Copiar", Modifier.size(19.dp))
+                        }
                         IconButton({ Prefs.update { it.copy(notes = it.notes.filterIndexed { j, _ -> j != i }) } }) {
                             Icon(Icons.Filled.Delete, "Apagar", Modifier.size(20.dp))
                         }

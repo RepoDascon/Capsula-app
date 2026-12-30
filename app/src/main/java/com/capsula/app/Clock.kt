@@ -32,6 +32,10 @@ object Clock {
     val timerPaused = MutableStateFlow(0L)       // ms restantes se pausado; 0 = não pausado
     val timerTotal = MutableStateFlow(5 * 60_000L)
     val ringing = MutableStateFlow(false)
+    /** O que está tocando: "Timer" ou o nome e a hora do alarme. */
+    val ringLabel = MutableStateFlow("Timer")
+    /** Id do alarme da Cápsula que está tocando (-1 = é o timer). */
+    val ringAlarmId = MutableStateFlow(-1)
 
     // Pomodoro: 0 = desligado, 1 = foco, 2 = pausa
     val pomoPhase = MutableStateFlow(0)
@@ -148,6 +152,18 @@ object Clock {
             nextPomodoroPhase()
             return
         }
+        ring("Timer", -1, 60_000)
+    }
+
+    /** Toca um alarme da Cápsula (som de alarme em repetição até parar ou adiar). */
+    fun ringAlarm(id: Int, label: String) {
+        stopAlarm()
+        ring(label, id, 5 * 60_000)
+    }
+
+    private fun ring(label: String, alarmId: Int, maxMs: Long) {
+        ringLabel.value = label
+        ringAlarmId.value = alarmId
         ringing.value = true
         val ctx = app ?: return
         try {
@@ -168,12 +184,13 @@ object Clock {
         } catch (_: Exception) {
         }
         handler.removeCallbacks(autoStop)
-        handler.postDelayed(autoStop, 60_000)
+        handler.postDelayed(autoStop, maxMs)
     }
 
     fun stopAlarm() {
         if (!ringing.value) return
         ringing.value = false
+        ringAlarmId.value = -1
         handler.removeCallbacks(autoStop)
         try { ringtone?.stop() } catch (_: Exception) {}
         ringtone = null

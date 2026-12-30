@@ -138,6 +138,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.HourglassBottom
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Stop
@@ -686,17 +687,22 @@ private fun ClockPill(cfg: Config) {
 
 @Composable
 private fun AlarmPill(cfg: Config) {
+    val label by Clock.ringLabel.collectAsState()
+    val isAlarm = Clock.ringAlarmId.collectAsState().value >= 0
     Column(Modifier.width(cfg.expandedWidth.dp).padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
         Spacer(Modifier.height(cfg.height.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(40.dp).clip(CircleShape).background(Orange),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.HourglassBottom, null, tint = Color.Black) }
+            ) { Icon(if (isAlarm) Icons.Filled.Alarm else Icons.Filled.HourglassBottom, null, tint = Color.Black) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Timer", fontWeight = FontWeight.SemiBold)
-                Text("Tempo esgotado!", style = MaterialTheme.typography.bodySmall, color = Orange)
+                Text(if (isAlarm) label.substringBefore(" · ") else "Timer", fontWeight = FontWeight.SemiBold)
+                Text(if (isAlarm) label.substringAfter(" · ", "") else "Tempo esgotado!", style = MaterialTheme.typography.bodySmall, color = Orange)
+            }
+            if (isAlarm) {
+                TextButton({ Alarms.snooze(10) }) { Text("Soneca", color = Orange) }
             }
             FilledIconButton(
                 { Clock.stopAlarm() },
@@ -936,6 +942,7 @@ private fun ExpandedPanel(svc: CapsuleHost, cfg: Config, media: MediaInfo?) {
                 Triple(Icons.Filled.MusicNote, "Mídia", 0),
                 Triple(Icons.Filled.Tune, "Controles", 1),
                 Triple(Icons.Filled.Timer, "Timer", 4),
+                Triple(Icons.Filled.Alarm, "Alarmes", 7),
                 Triple(Icons.Filled.Apps, "Atalhos", 2),
                 Triple(Icons.Filled.QrCode2, "Códigos", 3),
                 Triple(Icons.Filled.EditNote, "Notas", 5),
@@ -948,7 +955,7 @@ private fun ExpandedPanel(svc: CapsuleHost, cfg: Config, media: MediaInfo?) {
                         .clip(CircleShape)
                         .background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent)
                         .clickable { Bus.page.value = i }
-                        .padding(8.dp)
+                        .padding(7.dp)
                 ) {
                     Icon(icon, label, tint = if (sel) MaterialTheme.colorScheme.onPrimary else LocalContentColor.current)
                 }
@@ -971,6 +978,7 @@ private fun ExpandedPanel(svc: CapsuleHost, cfg: Config, media: MediaInfo?) {
                 4 -> TimerPage()
                 5 -> NotesPage(svc, cfg)
                 6 -> CalcPage()
+                7 -> AlarmsPage(svc)
                 else -> CodesPage(cfg)
             }
         }

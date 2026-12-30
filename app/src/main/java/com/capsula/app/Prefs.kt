@@ -11,6 +11,8 @@ class CapsulaApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        Alarms.init(this)
+        Clock.init(this)
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {

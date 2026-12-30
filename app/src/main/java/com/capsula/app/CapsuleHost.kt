@@ -411,12 +411,15 @@ class CapsuleHost(
     // ---------- nota rápida ----------
 
     /** Abre a janelinha de nota rápida (com teclado) por cima do app atual. */
-    fun openQuickNote() {
+    /** Abre a nota rápida; com [index] e [text], edita essa nota. */
+    fun openQuickNote(index: Int = -1, text: String? = null) {
         collapse()
         try {
             startActivity(
                 Intent(this, QuickNoteActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                    .putExtra("index", index)
+                    .putExtra("text", text)
             )
         } catch (_: Exception) {
         }
@@ -481,7 +484,7 @@ class CapsuleHost(
         try { wm.removeView(r) } catch (_: Exception) {}
     }
 
-    private fun collapse() { Bus.expanded.value = false }
+    fun collapse() { Bus.expanded.value = false }
 
     private fun global(action: Int, delay: Long = 0) {
         collapse()

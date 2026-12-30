@@ -34,7 +34,10 @@ class NotifListener : NotificationListenerService() {
         Prefs.init(this)
         MediaHub.attach(this)
         try {
-            activeNotifications?.forEach { handleLive(it) }
+            activeNotifications?.forEach {
+                handleLive(it)
+                if (it.packageName in Alarms.ClockPackages) Alarms.onClockNotification(it)
+            }
         } catch (_: Exception) {
         }
     }
@@ -77,6 +80,7 @@ class NotifListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName in Alarms.ClockPackages) Alarms.onClockNotification(sbn)
         if (handleLive(sbn)) return
         val cfg = Prefs.config.value
         if (!cfg.showNotifications && !cfg.edgeLighting) return
@@ -113,5 +117,6 @@ class NotifListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         lastSeen.remove(sbn.key)
         Live.remove(sbn.key)
+        Alarms.onClockNotificationRemoved(sbn)
     }
 }
